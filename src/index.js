@@ -19,8 +19,8 @@ const { addRows, addSeparator, addText, createPanel } = require('./ui');
 const { registerGuildCommands } = require('./register-commands');
 const { hasReachedTenure, normalizeMilestone } = require('./tenure');
 const {
-  DEFAULT_CHANNEL_ID,
   checkForGithubReleases,
+  getGithubReleaseSettings,
   postLatestGithubRelease,
   startGithubReleaseWatcher,
 } = require('./github-releases');
@@ -371,30 +371,46 @@ async function handleRole(interaction) {
 async function handleReleases(interaction) {
   const subcommand = interaction.options.getSubcommand();
   const guildConfig = getGuildConfig(interaction.guildId);
+  const releaseSettings = getGithubReleaseSettings(config, interaction.guildId);
 
   if (subcommand === 'auto') {
-    guildConfig.githubReleaseAutoEnabled = interaction.options.getBoolean('enabled');
+    const enabled = interaction.options.getBoolean('enabled');
+    if (enabled && !releaseSettings.channelId) {
+      return replyError(interaction, 'Сначала выберите канал в `/settings` → `Релизы GitHub`.');
+    }
+    guildConfig.githubReleaseAutoEnabled = enabled;
     await saveConfig();
     const state = guildConfig.githubReleaseAutoEnabled ? 'включены' : 'выключены';
     await interaction.reply({
-      content: `Автоматические уведомления о релизах ${state}. Канал: <#${process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID}>.`,
+      content: `Автоматические уведомления о релизах ${state}.${releaseSettings.channelId ? ` Канал: <#${releaseSettings.channelId}>.` : ''} Репозиторий: ${releaseSettings.repository}.`,
       flags: MessageFlags.Ephemeral,
     });
     if (guildConfig.githubReleaseAutoEnabled) {
-      void checkForGithubReleases({ client: interaction.client, config, saveConfig })
+      void checkForGithubReleases({
+        client: interaction.client,
+        config,
+        saveConfig,
+        guildId: interaction.guildId,
+        ...releaseSettings,
+      })
         .catch((error) => console.error('[github-releases] Poll failed:', error.message));
     }
     return;
   }
 
+  if (!releaseSettings.channelId) {
+    return replyError(interaction, 'Сначала выберите канал в `/settings` → `Релизы GitHub`.');
+  }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const result = await postLatestGithubRelease({
     client: interaction.client,
     config,
     saveConfig,
+    guildId: interaction.guildId,
+    ...releaseSettings,
   });
   if (result.posted) {
-    return interaction.editReply(`Последний релиз **${result.release.tag_name}** отправлен в <#${process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID}>.`);
+    return interaction.editReply(`Последний релиз **${result.release.tag_name}** отправлен в <#${releaseSettings.channelId}>.`);
   }
   if (result.skipped) return interaction.editReply('Проверка релизов уже выполняется. Попробуйте ещё раз через минуту.');
   return interaction.editReply('Не удалось найти опубликованный релиз для отправки.');
@@ -430,8 +446,8 @@ async function handleInteraction(interaction) {
         runServiceRoleSweep,
         config,
         checkForGithubReleases,
+        getGithubReleaseSettings,
         postLatestGithubRelease,
-        releaseChannelId: process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID,
       });
     }
     if (interaction.customId?.startsWith('settings:')) {
@@ -445,8 +461,8 @@ async function handleInteraction(interaction) {
         runServiceRoleSweep,
         config,
         checkForGithubReleases,
+        getGithubReleaseSettings,
         postLatestGithubRelease,
-        releaseChannelId: process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID,
       });
     }
     if (!interaction.isChatInputCommand()) return;
@@ -598,7 +614,7 @@ async function main() {
       console.warn(`Бот не состоит в сервере ${targetGuildId}. Пригласите bot-user на Squad Смешарики.`);
     }
     void runServiceRoleSweep(client);
-    startGithubReleaseWatcher(client, config, saveConfig);
+    startGithubReleaseWatcher(client, config, saveConfig, targetGuildId);
     const sweepTimer = setInterval(() => void runServiceRoleSweep(client), SERVICE_SCAN_INTERVAL);
     sweepTimer.unref?.();
   });

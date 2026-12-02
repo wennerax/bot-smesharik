@@ -2,6 +2,8 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ChannelSelectMenuBuilder,
+  ChannelType,
   LabelBuilder,
   MessageFlags,
   ModalBuilder,
@@ -18,6 +20,11 @@ const {
   MAX_TENURE,
   normalizeMilestone,
 } = require('./tenure');
+const {
+  DEFAULT_RELEASES_URL,
+  DEFAULT_REPOSITORY,
+  parseGitHubReleasesUrl,
+} = require('./github-releases');
 
 const MAX_SERVICE_MILESTONES = 25;
 
@@ -136,15 +143,31 @@ function viewFor(section, guild, settings) {
   }
 
   if (section === 'github') {
-    const autoEnabled = settings.githubReleaseAutoEnabled !== false;
+    const channelId = settings.githubReleaseChannelId || null;
+    const autoEnabled = Boolean(channelId) && settings.githubReleaseAutoEnabled !== false;
+    const repository = settings.githubRepository || DEFAULT_REPOSITORY;
+    const releasesUrl = repository === DEFAULT_REPOSITORY
+      ? DEFAULT_RELEASES_URL
+      : `https://github.com/${repository}/releases`;
     return makePanel(
       guild,
-      'РЕЛИЗЫ MIMIC',
-      `**Репозиторий**\nTimon2306/mimic-discord\n\n**Автопубликация**\n${autoEnabled ? 'ВКЛЮЧЕНА' : 'ВЫКЛЮЧЕНА'}\n\nНовые версии появляются в канале обновлений. Ручная проверка отправляет текущий последний релиз.`,
+      'РЕЛИЗЫ GITHUB',
+      `**Репозиторий**\n${repository}\n**Канал**\n${channelId ? `<#${channelId}>` : 'Не выбран — выберите канал ниже'}\n**Автопубликация**\n${autoEnabled ? 'ВКЛЮЧЕНА' : 'ВЫКЛЮЧЕНА'}\n\n${releasesUrl}`,
       [
         new ActionRowBuilder().addComponents(
-          button('settings:github-latest', 'Отправить последний релиз', ButtonStyle.Primary),
-          button('settings:github-auto-toggle', autoEnabled ? 'Выключить авто' : 'Включить авто', autoEnabled ? ButtonStyle.Danger : ButtonStyle.Success),
+          button('settings:github-repository', 'Изменить Releases URL'),
+        ),
+        new ActionRowBuilder().addComponents(
+          new ChannelSelectMenuBuilder()
+            .setCustomId('settings:github-channel')
+            .setPlaceholder('Выбрать канал для постов')
+            .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+            .setMinValues(1)
+            .setMaxValues(1),
+        ),
+        new ActionRowBuilder().addComponents(
+          button('settings:github-latest', 'Отправить последний релиз', ButtonStyle.Primary, !channelId),
+          button('settings:github-auto-toggle', autoEnabled ? 'Выключить авто' : 'Включить авто', autoEnabled ? ButtonStyle.Danger : ButtonStyle.Success, !channelId),
           button('settings:home', '⌂ Главная'),
         ),
       ],
@@ -189,26 +212,63 @@ async function handleSettingsInteraction(interaction, context) {
     if (customId === 'settings:open:service') return showSettings(interaction, 'service', context);
     if (customId === 'settings:open:github') return showSettings(interaction, 'github', context);
 
+    if (customId === 'settings:github-repository') {
+      const repository = settings.githubRepository || DEFAULT_REPOSITORY;
+      const modal = new ModalBuilder()
+        .setCustomId('settings:github-repository-modal')
+        .setTitle('Репозиторий для отслеживания')
+        .addLabelComponents(
+          new LabelBuilder()
+            .setLabel('Ссылка на страницу Releases')
+            .setDescription('Вставьте https://github.com/владелец/репозиторий/releases')
+            .setTextInputComponent(
+              new TextInputBuilder()
+                .setCustomId('repository-url')
+                .setStyle(TextInputStyle.Short)
+                .setMaxLength(200)
+                .setValue(repository === DEFAULT_REPOSITORY ? DEFAULT_RELEASES_URL : `https://github.com/${repository}/releases`)
+                .setRequired(true),
+            ),
+        );
+      return interaction.showModal(modal);
+    }
+
     if (customId === 'settings:github-auto-toggle') {
+      if (!settings.githubReleaseChannelId) {
+        return interaction.reply({ content: 'Сначала выберите канал для публикации релизов.', flags: MessageFlags.Ephemeral });
+      }
       settings.githubReleaseAutoEnabled = settings.githubReleaseAutoEnabled === false;
       await context.saveConfig();
       await showSettings(interaction, 'github', context);
       if (settings.githubReleaseAutoEnabled) {
-        void context.checkForGithubReleases({ client: interaction.client, config: context.config, saveConfig: context.saveConfig })
+        const releaseSettings = context.getGithubReleaseSettings(context.config, interaction.guildId);
+        void context.checkForGithubReleases({
+          client: interaction.client,
+          config: context.config,
+          saveConfig: context.saveConfig,
+          guildId: interaction.guildId,
+          ...releaseSettings,
+        })
           .catch((error) => console.error('[github-releases] Poll failed:', error.message));
       }
       return;
     }
 
     if (customId === 'settings:github-latest') {
+      if (!settings.githubReleaseChannelId) {
+        return interaction.reply({ content: 'Сначала выберите канал для публикации релизов.', flags: MessageFlags.Ephemeral });
+      }
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const releaseSettings = context.getGithubReleaseSettings(context.config, interaction.guildId);
       const result = await context.postLatestGithubRelease({
         client: interaction.client,
         config: context.config,
         saveConfig: context.saveConfig,
+        guildId: interaction.guildId,
+        ...releaseSettings,
       });
       if (result.posted) {
-        return interaction.editReply(`Последний релиз **${result.release.tag_name}** отправлен в <#${context.releaseChannelId}>.`);
+        return interaction.editReply(`Последний релиз **${result.release.tag_name}** отправлен в <#${releaseSettings.channelId}>.`);
       }
       if (result.skipped) return interaction.editReply('Проверка релизов уже выполняется. Попробуйте ещё раз через минуту.');
       return interaction.editReply('Не удалось найти опубликованный релиз для отправки.');
@@ -367,6 +427,12 @@ async function handleSettingsInteraction(interaction, context) {
     return interaction.update(viewFor('service', interaction.guild, settings));
   }
 
+  if (interaction.isChannelSelectMenu() && customId === 'settings:github-channel') {
+    settings.githubReleaseChannelId = interaction.values[0];
+    await context.saveConfig();
+    return showSettings(interaction, 'github', context);
+  }
+
   if (interaction.isUserSelectMenu()) {
     const member = await interaction.guild.members.fetch(interaction.values[0]).catch(() => null);
     if (!member) return interaction.reply({ content: 'Участник не найден на сервере.', flags: MessageFlags.Ephemeral });
@@ -411,6 +477,22 @@ async function handleSettingsInteraction(interaction, context) {
     return interaction.reply({
       components: [panel],
       flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
+    });
+  }
+
+  if (interaction.isModalSubmit() && customId === 'settings:github-repository-modal') {
+    const repository = parseGitHubReleasesUrl(interaction.fields.getTextInputValue('repository-url'));
+    if (!repository) {
+      return interaction.reply({
+        content: 'Ссылка должна вести на страницу Releases публичного репозитория github.com, например https://github.com/Timon2306/mimic-discord/releases.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+    settings.githubRepository = repository;
+    await context.saveConfig();
+    return interaction.reply({
+      content: `Теперь отслеживается https://github.com/${repository}/releases. Автоотслеживание начнётся с текущей последней версии.`,
+      flags: MessageFlags.Ephemeral,
     });
   }
 

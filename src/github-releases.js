@@ -1,18 +1,17 @@
 const { EmbedBuilder } = require('discord.js');
 
-const REPOSITORY = 'Timon2306/mimic-discord';
-const DEFAULT_CHANNEL_ID = '1288246331671974001';
+const DEFAULT_REPOSITORY = 'Timon2306/mimic-discord';
+const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_REPOSITORY}/releases`;
 const POLL_INTERVAL = 10 * 60 * 1000;
-const RELEASES_URL = `https://api.github.com/repos/${REPOSITORY}/releases?per_page=100`;
 const USER_AGENT = 'Squad-Smeshariki-Discord-Bot';
 
 let channelCache;
 let pollInProgress = false;
 
 function releaseEmbed(release) {
-  const releaseName = (release.name || REPOSITORY.split('/')[1])
+  const releaseName = (release.name || 'GitHub')
     .replace(release.tag_name, '')
-    .trim() || REPOSITORY.split('/')[1];
+    .trim() || 'GitHub';
 
   return new EmbedBuilder()
     .setColor(0xf2a343)
@@ -20,6 +19,51 @@ function releaseEmbed(release) {
     .setTitle(releaseName)
     .setURL(release.html_url)
     .setDescription(`Версия **${release.tag_name}**`);
+}
+
+function parseGitHubReleasesUrl(value) {
+  let url;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+
+  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== 'github.com') return null;
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (parts.length < 3 || parts[2] !== 'releases') return null;
+
+  const [owner, repository] = parts;
+  if (!/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(repository)) return null;
+  return `${owner}/${repository.replace(/\.git$/i, '')}`;
+}
+
+function getGithubReleaseSettings(config, guildId) {
+  const guildConfig = config[guildId] ?? {};
+  return {
+    repository: guildConfig.githubRepository || DEFAULT_REPOSITORY,
+    channelId: guildConfig.githubReleaseChannelId || null,
+  };
+}
+
+function getReleaseCursor(config, guildId, repository) {
+  return config[guildId]?.githubReleaseCursors?.[repository];
+}
+
+function setReleaseCursor(config, guildId, repository, release) {
+  const guildConfig = config[guildId] ?? (config[guildId] = {});
+  guildConfig.githubReleaseCursors ??= {};
+  guildConfig.githubReleaseCursors[repository] = {
+    releaseId: String(release.id),
+    publishedAt: release.published_at,
+  };
+}
+
+function apiReleasesUrl(repository) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) {
+    throw new Error('Invalid GitHub repository identifier');
+  }
+  return `https://api.github.com/repos/${repository}/releases?per_page=100`;
 }
 
 async function getReleaseChannel(client, channelId) {
@@ -33,8 +77,8 @@ async function getReleaseChannel(client, channelId) {
   return channel;
 }
 
-async function fetchPublishedReleases(fetchImpl) {
-  const response = await fetchImpl(RELEASES_URL, {
+async function fetchPublishedReleases(fetchImpl, repository) {
+  const response = await fetchImpl(apiReleasesUrl(repository), {
     headers: {
       Accept: 'application/vnd.github+json',
       'User-Agent': USER_AGENT,
@@ -69,24 +113,24 @@ async function checkForGithubReleases({
   config,
   saveConfig,
   fetchImpl = globalThis.fetch,
-  channelId = process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID,
+  guildId = process.env.GUILD_ID,
+  repository = getGithubReleaseSettings(config, guildId).repository,
+  channelId = getGithubReleaseSettings(config, guildId).channelId,
 }) {
+  if (!channelId) return { skipped: 'release channel is not configured' };
   if (pollInProgress) return { skipped: 'poll already running' };
   pollInProgress = true;
 
   try {
-    const releases = await fetchPublishedReleases(fetchImpl);
+    const releases = await fetchPublishedReleases(fetchImpl, repository);
     if (releases.length === 0) return { baseline: false, posted: 0 };
 
     const latest = releases[0];
-    const cursor = config.githubReleaseCursor;
+    const cursor = getReleaseCursor(config, guildId, repository);
     if (!cursor?.releaseId) {
-      config.githubReleaseCursor = {
-        releaseId: String(latest.id),
-        publishedAt: latest.published_at,
-      };
+      setReleaseCursor(config, guildId, repository, latest);
       await saveConfig();
-      console.info(`[github-releases] Baseline saved: ${REPOSITORY} ${latest.tag_name}`);
+      console.info(`[github-releases] Baseline saved: ${repository} ${latest.tag_name}`);
       return { baseline: true, posted: 0 };
     }
 
@@ -102,13 +146,10 @@ async function checkForGithubReleases({
     let posted = 0;
     for (const release of newReleases) {
       await sendRelease(client, release, channelId);
-      config.githubReleaseCursor = {
-        releaseId: String(release.id),
-        publishedAt: release.published_at,
-      };
+      setReleaseCursor(config, guildId, repository, release);
       await saveConfig();
       posted += 1;
-      console.info(`[github-releases] Posted ${REPOSITORY} ${release.tag_name} to ${channelId}`);
+      console.info(`[github-releases] Posted ${repository} ${release.tag_name} to ${channelId}`);
     }
 
     return { baseline: false, posted };
@@ -122,22 +163,22 @@ async function postLatestGithubRelease({
   config,
   saveConfig,
   fetchImpl = globalThis.fetch,
-  channelId = process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID,
+  guildId = process.env.GUILD_ID,
+  repository = getGithubReleaseSettings(config, guildId).repository,
+  channelId = getGithubReleaseSettings(config, guildId).channelId,
 }) {
+  if (!channelId) return { posted: false, reason: 'release channel is not configured' };
   if (pollInProgress) return { skipped: 'release check already running' };
   pollInProgress = true;
 
   try {
-    const [latest] = await fetchPublishedReleases(fetchImpl);
+    const [latest] = await fetchPublishedReleases(fetchImpl, repository);
     if (!latest) return { posted: false, reason: 'no published releases found' };
 
     await sendRelease(client, latest, channelId);
-    config.githubReleaseCursor = {
-      releaseId: String(latest.id),
-      publishedAt: latest.published_at,
-    };
+    setReleaseCursor(config, guildId, repository, latest);
     await saveConfig();
-    console.info(`[github-releases] Manually posted ${REPOSITORY} ${latest.tag_name} to ${channelId}`);
+    console.info(`[github-releases] Manually posted ${repository} ${latest.tag_name} to ${channelId}`);
     return { posted: true, release: latest };
   } finally {
     pollInProgress = false;
@@ -146,8 +187,11 @@ async function postLatestGithubRelease({
 
 function startGithubReleaseWatcher(client, config, saveConfig, guildId = process.env.GUILD_ID) {
   const poll = () => {
-    if (config[guildId]?.githubReleaseAutoEnabled === false) return;
-    void checkForGithubReleases({ client, config, saveConfig }).catch((error) => {
+    const guildConfig = config[guildId] ?? {};
+    if (guildConfig.githubReleaseAutoEnabled === false) return;
+    const { repository, channelId } = getGithubReleaseSettings(config, guildId);
+    if (!channelId) return;
+    void checkForGithubReleases({ client, config, saveConfig, guildId, repository, channelId }).catch((error) => {
       console.error('[github-releases] Poll failed:', error.message);
     });
   };
@@ -159,10 +203,12 @@ function startGithubReleaseWatcher(client, config, saveConfig, guildId = process
 }
 
 module.exports = {
-  DEFAULT_CHANNEL_ID,
+  DEFAULT_RELEASES_URL,
+  DEFAULT_REPOSITORY,
   POLL_INTERVAL,
-  REPOSITORY,
   checkForGithubReleases,
+  getGithubReleaseSettings,
+  parseGitHubReleasesUrl,
   postLatestGithubRelease,
   startGithubReleaseWatcher,
 };
