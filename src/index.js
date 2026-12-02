@@ -15,6 +15,7 @@ const {
 const { handleHelpInteraction } = require('./help');
 const { handleSettingsInteraction } = require('./settings');
 const { addRows, addSeparator, addText, createPanel } = require('./ui');
+const { registerGuildCommands } = require('./register-commands');
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'config.json');
 const PAGE_SIZE = 1000;
@@ -356,6 +357,11 @@ async function main() {
     throw new Error('Укажите DISCORD_TOKEN в файле .env');
   }
 
+  await registerGuildCommands({
+    token: process.env.DISCORD_TOKEN,
+    clientId: process.env.CLIENT_ID,
+    guildId: process.env.GUILD_ID,
+  });
   await loadConfig();
 
   const client = new Client({
