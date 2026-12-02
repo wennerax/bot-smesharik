@@ -12,6 +12,12 @@ const {
   UserSelectMenuBuilder,
 } = require('discord.js');
 const { addRows, addSeparator, addText, createPanel } = require('./ui');
+const {
+  approximateDays,
+  formatTenure,
+  MAX_TENURE,
+  normalizeMilestone,
+} = require('./tenure');
 
 const MAX_SERVICE_MILESTONES = 25;
 
@@ -106,9 +112,12 @@ function viewFor(section, guild, settings) {
 
   if (section === 'service') {
     const milestones = [...(settings.serviceRoles ?? [])]
-      .sort((left, right) => left.days - right.days);
+      .map(normalizeMilestone)
+      .filter(Boolean)
+      .sort((left, right) => approximateDays(left) - approximateDays(right));
+    const autoEnabled = settings.serviceRolesEnabled !== false;
     const description = milestones.length
-      ? milestones.map(({ roleId, days }) => `**${days} дн.** — ${roleLabel(guild, roleId)}`).join('\n')
+      ? `${milestones.map((milestone) => `**${formatTenure(milestone)}** — ${roleLabel(guild, milestone.roleId)}`).join('\n')}\n\n**Автовыдача за выслугу:** ${autoEnabled ? 'ВКЛЮЧЕНА' : 'ВЫКЛЮЧЕНА'}`
       : 'Пока нет настроенных сроков.';
     return makePanel(
       guild,
@@ -118,6 +127,7 @@ function viewFor(section, guild, settings) {
         new ActionRowBuilder().addComponents(
           button('settings:service-add', '+ Добавить срок', ButtonStyle.Primary, milestones.length >= MAX_SERVICE_MILESTONES),
           button('settings:service-remove', 'Удалить ступень', ButtonStyle.Danger, milestones.length === 0),
+          button('settings:service-auto-toggle', autoEnabled ? 'Выключить авто' : 'Включить авто', autoEnabled ? ButtonStyle.Danger : ButtonStyle.Success, milestones.length === 0),
         ),
         homeRow(),
       ],
@@ -175,22 +185,49 @@ async function handleSettingsInteraction(interaction, context) {
       return showSettings(interaction, 'roles', context);
     }
 
+    if (customId === 'settings:service-auto-toggle') {
+      const hasMilestones = (settings.serviceRoles ?? []).some(normalizeMilestone);
+      if (!hasMilestones) {
+        return interaction.reply({ content: 'Сначала добавьте хотя бы одну ступень выслуги.', flags: MessageFlags.Ephemeral });
+      }
+      settings.serviceRolesEnabled = settings.serviceRolesEnabled === false;
+      await context.saveConfig();
+      await showSettings(interaction, 'service', context);
+      if (settings.serviceRolesEnabled) {
+        void context.runServiceRoleSweep(interaction.client);
+      }
+      return;
+    }
+
     if (customId === 'settings:service-add') {
       const modal = new ModalBuilder()
-        .setCustomId('settings:service-days')
+        .setCustomId('settings:service-duration')
         .setTitle('Новая ступень выслуги')
         .addLabelComponents(
           new LabelBuilder()
-            .setLabel('Срок в днях')
-            .setDescription('От 1 до 3650 дней с даты вступления на сервер')
+            .setLabel('Количество')
+            .setDescription('Укажите длительность выслуги')
             .setTextInputComponent(
           new TextInputBuilder()
-            .setCustomId('days')
+            .setCustomId('amount')
             .setStyle(TextInputStyle.Short)
             .setMinLength(1)
-            .setMaxLength(4)
-            .setPlaceholder('365')
+            .setMaxLength(5)
+            .setPlaceholder('1')
             .setRequired(true),
+            ),
+          new LabelBuilder()
+            .setLabel('Единица времени')
+            .setStringSelectMenuComponent(
+              new StringSelectMenuBuilder()
+                .setCustomId('unit')
+                .setPlaceholder('Выберите единицу')
+                .addOptions(
+                  { label: 'Дни', value: 'days' },
+                  { label: 'Недели', value: 'weeks' },
+                  { label: 'Месяцы', value: 'months' },
+                  { label: 'Годы', value: 'years' },
+                ),
             ),
         );
       return interaction.showModal(modal);
@@ -204,10 +241,10 @@ async function handleSettingsInteraction(interaction, context) {
       const menu = new StringSelectMenuBuilder()
         .setCustomId('settings:service-remove-role')
         .setPlaceholder('Выберите ступень для удаления')
-        .addOptions(milestones.slice(0, 25).map(({ roleId, days }) => ({
-          label: interaction.guild.roles.cache.get(roleId)?.name ?? 'Удалённая роль',
-          description: `Выдаётся через ${days} дн.`,
-          value: roleId,
+        .addOptions(milestones.slice(0, 25).map((milestone) => ({
+          label: interaction.guild.roles.cache.get(milestone.roleId)?.name ?? 'Удалённая роль',
+          description: `Выдаётся через ${formatTenure(milestone)}.`,
+          value: milestone.roleId,
         })));
       const panel = createPanel(interaction.guild, 'Squad Смешарики', 'УДАЛЕНИЕ СТУПЕНИ');
       addText(panel, 'Выберите настройку, которую нужно убрать.');
@@ -243,14 +280,19 @@ async function handleSettingsInteraction(interaction, context) {
       return showSettings(interaction, 'roles', context);
     }
 
-    const addMatch = customId.match(/^settings:service-role:add:(\d{1,4})$/);
+    const addMatch = customId.match(/^settings:service-role:add:(\d{1,5}):(days|weeks|months|years)$/);
     if (addMatch) {
-      const days = Number(addMatch[1]);
+      const amount = Number(addMatch[1]);
+      const unit = addMatch[2];
       settings.serviceRoles ??= [];
       const existing = settings.serviceRoles.find((milestone) => milestone.roleId === role.id);
-      if (existing) existing.days = days;
+      if (existing) {
+        existing.amount = amount;
+        existing.unit = unit;
+        delete existing.days;
+      }
       else if (settings.serviceRoles.length < MAX_SERVICE_MILESTONES) {
-        settings.serviceRoles.push({ roleId: role.id, days });
+        settings.serviceRoles.push({ roleId: role.id, amount, unit });
       } else {
         return interaction.reply({ content: 'Достигнут лимит в 25 ступеней выслуги.', flags: MessageFlags.Ephemeral });
       }
@@ -290,19 +332,20 @@ async function handleSettingsInteraction(interaction, context) {
     return interaction.reply({ content: `Роль ${role} выдана участнику ${member.user}.`, flags: MessageFlags.Ephemeral });
   }
 
-  if (interaction.isModalSubmit() && customId === 'settings:service-days') {
-    const rawDays = interaction.fields.getTextInputValue('days').trim();
-    const days = Number(rawDays);
-    if (!/^\d{1,4}$/.test(rawDays) || days < 1 || days > 3650) {
-      return interaction.reply({ content: 'Введите целое число дней от 1 до 3650.', flags: MessageFlags.Ephemeral });
+  if (interaction.isModalSubmit() && customId === 'settings:service-duration') {
+    const rawAmount = interaction.fields.getTextInputValue('amount').trim();
+    const amount = Number(rawAmount);
+    const unit = interaction.fields.getStringSelectValues('unit')[0];
+    if (!/^\d{1,5}$/.test(rawAmount) || !MAX_TENURE[unit] || amount < 1 || amount > MAX_TENURE[unit]) {
+      return interaction.reply({ content: 'Укажите допустимое количество для выбранной единицы времени.', flags: MessageFlags.Ephemeral });
     }
     const menu = new RoleSelectMenuBuilder()
-      .setCustomId(`settings:service-role:add:${days}`)
+      .setCustomId(`settings:service-role:add:${amount}:${unit}`)
       .setPlaceholder('Выберите роль для этой ступени')
       .setMinValues(1)
       .setMaxValues(1);
     const panel = createPanel(interaction.guild, 'Squad Смешарики', 'НОВАЯ СТУПЕНЬ ВЫСЛУГИ');
-    addText(panel, `Роль будет выдаваться через **${days} дн.** после вступления.`);
+    addText(panel, `Роль будет выдаваться через **${formatTenure({ roleId: 'pending', amount, unit })}** после вступления.`);
     addSeparator(panel);
     addRows(panel, [new ActionRowBuilder().addComponents(menu)]);
     addText(panel, '-# ВЫБЕРИТЕ РОЛЬ ДЛЯ ЭТОГО СРОКА');

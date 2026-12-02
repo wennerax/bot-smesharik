@@ -17,6 +17,7 @@ const { handleHelpInteraction } = require('./help');
 const { handleSettingsInteraction } = require('./settings');
 const { addRows, addSeparator, addText, createPanel } = require('./ui');
 const { registerGuildCommands } = require('./register-commands');
+const { hasReachedTenure, normalizeMilestone } = require('./tenure');
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'config.json');
 const PAGE_SIZE = 1000;
@@ -381,10 +382,10 @@ async function handleInteraction(interaction) {
       return await handleBulkConfirmation(interaction);
     }
     if (interaction.isChatInputCommand() && interaction.commandName === 'settings') {
-      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation, requestVerificationConfirmation, bypassMemberVerification });
+      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation, requestVerificationConfirmation, bypassMemberVerification, runServiceRoleSweep });
     }
     if (interaction.customId?.startsWith('settings:')) {
-      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation, requestVerificationConfirmation, bypassMemberVerification });
+      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation, requestVerificationConfirmation, bypassMemberVerification, runServiceRoleSweep });
     }
     if (!interaction.isChatInputCommand()) return;
     if (interaction.commandName === 'verify') await handleVerify(interaction);
@@ -401,8 +402,12 @@ async function runServiceRoleSweep(client) {
 
   try {
     for (const guild of client.guilds.cache.values()) {
-      const milestones = (config[guild.id]?.serviceRoles ?? [])
-        .filter((milestone) => Number.isInteger(milestone.days) && milestone.days >= 1 && milestone.days <= 3650)
+      const guildConfig = config[guild.id];
+      if (guildConfig?.serviceRolesEnabled === false) continue;
+
+      const milestones = (guildConfig?.serviceRoles ?? [])
+        .map(normalizeMilestone)
+        .filter(Boolean)
         .map((milestone) => ({
           ...milestone,
           role: guild.roles.cache.get(milestone.roleId),
@@ -424,9 +429,9 @@ async function runServiceRoleSweep(client) {
 
       for await (const member of listGuildMembers(guild)) {
         if (member.user.bot || !member.manageable || !member.joinedAt) continue;
-        const tenureDays = Math.floor((Date.now() - member.joinedAt.getTime()) / 86_400_000);
-        for (const { role, days } of milestones) {
-          if (tenureDays < days || member.roles.cache.has(role.id)) continue;
+        for (const milestone of milestones) {
+          const { role } = milestone;
+          if (!hasReachedTenure(member.joinedAt, milestone) || member.roles.cache.has(role.id)) continue;
           batch.push({ member, role });
           if (batch.length >= PARALLEL_ROLE_UPDATES) await updateBatch();
         }
