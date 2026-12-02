@@ -18,6 +18,7 @@ const { handleSettingsInteraction } = require('./settings');
 const { addRows, addSeparator, addText, createPanel } = require('./ui');
 const { registerGuildCommands } = require('./register-commands');
 const { hasReachedTenure, normalizeMilestone } = require('./tenure');
+const { startGithubReleaseWatcher } = require('./github-releases');
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'config.json');
 const PAGE_SIZE = 1000;
@@ -535,6 +536,7 @@ async function main() {
       console.warn(`Бот не состоит в сервере ${targetGuildId}. Пригласите bot-user на Squad Смешарики.`);
     }
     void runServiceRoleSweep(client);
+    startGithubReleaseWatcher(client, config, saveConfig);
     const sweepTimer = setInterval(() => void runServiceRoleSweep(client), SERVICE_SCAN_INTERVAL);
     sweepTimer.unref?.();
   });
