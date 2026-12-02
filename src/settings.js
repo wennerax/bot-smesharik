@@ -100,11 +100,6 @@ function viewFor(section, guild, settings) {
           button('settings:auto-fill', 'Выдать всем без роли', ButtonStyle.Danger, !settings.autoRoleId),
           button('settings:home', '← Главное меню'),
         ),
-        new ActionRowBuilder().addComponents(
-          button('settings:auto-toggle', enabled ? 'Отключить авто' : 'Включить авто', enabled ? ButtonStyle.Danger : ButtonStyle.Success, !settings.autoRoleId),
-          button('settings:auto-fill', 'Выдать всем', ButtonStyle.Danger, !settings.autoRoleId),
-          button('settings:home', '⌂ Главная'),
-        ),
       ],
     );
   }
@@ -173,7 +168,7 @@ async function handleSettingsInteraction(interaction, context) {
 
     if (customId === 'settings:auto-toggle') {
       if (!settings.autoRoleId) {
-        return interaction.reply({ content: 'Сначала выберите роль для новых участников.', ephemeral: true });
+        return interaction.reply({ content: 'Сначала выберите роль для новых участников.', flags: MessageFlags.Ephemeral });
       }
       settings.autoRoleEnabled = !settings.autoRoleEnabled;
       await context.saveConfig();
@@ -204,7 +199,7 @@ async function handleSettingsInteraction(interaction, context) {
     if (customId === 'settings:service-remove') {
       const milestones = settings.serviceRoles ?? [];
       if (milestones.length === 0) {
-        return interaction.reply({ content: 'Нет настроенных ступеней для удаления.', ephemeral: true });
+        return interaction.reply({ content: 'Нет настроенных ступеней для удаления.', flags: MessageFlags.Ephemeral });
       }
       const menu = new StringSelectMenuBuilder()
         .setCustomId('settings:service-remove-role')
@@ -230,7 +225,7 @@ async function handleSettingsInteraction(interaction, context) {
       const roleId = settings.autoRoleId;
       const role = interaction.guild.roles.cache.get(roleId);
       if (!context.roleIsManageable(interaction.guild, role)) {
-        return interaction.reply({ content: 'Сначала выберите доступную боту роль.', ephemeral: true });
+        return interaction.reply({ content: 'Сначала выберите доступную боту роль.', flags: MessageFlags.Ephemeral });
       }
       return context.requestBulkConfirmation(interaction, role);
     }
@@ -239,7 +234,7 @@ async function handleSettingsInteraction(interaction, context) {
   if (interaction.isRoleSelectMenu()) {
     const role = interaction.guild.roles.cache.get(interaction.values[0]);
     if (!context.roleIsManageable(interaction.guild, role)) {
-      return interaction.reply({ content: 'Бот не может управлять этой ролью. Поднимите его роль выше неё.', ephemeral: true });
+      return interaction.reply({ content: 'Бот не может управлять этой ролью. Поднимите его роль выше неё.', flags: MessageFlags.Ephemeral });
     }
 
     if (customId === 'settings:auto-role') {
@@ -257,7 +252,7 @@ async function handleSettingsInteraction(interaction, context) {
       else if (settings.serviceRoles.length < MAX_SERVICE_MILESTONES) {
         settings.serviceRoles.push({ roleId: role.id, days });
       } else {
-        return interaction.reply({ content: 'Достигнут лимит в 25 ступеней выслуги.', ephemeral: true });
+        return interaction.reply({ content: 'Достигнут лимит в 25 ступеней выслуги.', flags: MessageFlags.Ephemeral });
       }
       await context.saveConfig();
       return interaction.update(viewFor('service', interaction.guild, settings));
@@ -273,33 +268,33 @@ async function handleSettingsInteraction(interaction, context) {
 
   if (interaction.isUserSelectMenu()) {
     const member = await interaction.guild.members.fetch(interaction.values[0]).catch(() => null);
-    if (!member) return interaction.reply({ content: 'Участник не найден на сервере.', ephemeral: true });
+    if (!member) return interaction.reply({ content: 'Участник не найден на сервере.', flags: MessageFlags.Ephemeral });
     if (!member.manageable) {
-      return interaction.reply({ content: 'Бот не может управлять этим участником из-за иерархии ролей.', ephemeral: true });
+      return interaction.reply({ content: 'Бот не может управлять этим участником из-за иерархии ролей.', flags: MessageFlags.Ephemeral });
     }
 
     if (customId === 'settings:verify-member') {
-      if (member.user.bot) return interaction.reply({ content: 'Нельзя подтверждать ботов этой командой.', ephemeral: true });
+      if (member.user.bot) return interaction.reply({ content: 'Нельзя подтверждать ботов этой командой.', flags: MessageFlags.Ephemeral });
       const changed = await context.bypassMemberVerification(member, 'Verification bypass approved by server administrator');
       const result = changed ? 'исключение из требований проверки включено' : 'исключение из требований проверки уже включено';
-      return interaction.reply({ content: `Для участника ${member.user} ${result}.`, ephemeral: true });
+      return interaction.reply({ content: `Для участника ${member.user} ${result}.`, flags: MessageFlags.Ephemeral });
     }
 
     const roleId = customId === 'settings:auto-member' ? settings.autoRoleId : null;
-    if (!roleId) return interaction.reply({ content: 'Сначала выберите роль в этом разделе.', ephemeral: true });
+    if (!roleId) return interaction.reply({ content: 'Сначала выберите роль в этом разделе.', flags: MessageFlags.Ephemeral });
     const role = interaction.guild.roles.cache.get(roleId);
     if (!context.roleIsManageable(interaction.guild, role)) {
-      return interaction.reply({ content: 'Бот не может управлять этой ролью. Проверьте иерархию ролей.', ephemeral: true });
+      return interaction.reply({ content: 'Бот не может управлять этой ролью. Проверьте иерархию ролей.', flags: MessageFlags.Ephemeral });
     }
     await member.roles.add(role, 'Role assigned from the server settings panel');
-    return interaction.reply({ content: `Роль ${role} выдана участнику ${member.user}.`, ephemeral: true });
+    return interaction.reply({ content: `Роль ${role} выдана участнику ${member.user}.`, flags: MessageFlags.Ephemeral });
   }
 
   if (interaction.isModalSubmit() && customId === 'settings:service-days') {
     const rawDays = interaction.fields.getTextInputValue('days').trim();
     const days = Number(rawDays);
     if (!/^\d{1,4}$/.test(rawDays) || days < 1 || days > 3650) {
-      return interaction.reply({ content: 'Введите целое число дней от 1 до 3650.', ephemeral: true });
+      return interaction.reply({ content: 'Введите целое число дней от 1 до 3650.', flags: MessageFlags.Ephemeral });
     }
     const menu = new RoleSelectMenuBuilder()
       .setCustomId(`settings:service-role:add:${days}`)

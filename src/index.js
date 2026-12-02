@@ -66,7 +66,7 @@ async function replyError(interaction, message) {
   if (interaction.deferred || interaction.replied) {
     await interaction.editReply({ content: message });
   } else {
-    await interaction.reply({ content: message, ephemeral: true });
+    await interaction.reply({ content: message, flags: MessageFlags.Ephemeral });
   }
 }
 
@@ -112,7 +112,7 @@ async function addRoleToMembers(interaction, role, limit = Infinity) {
   };
 
   try {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     for await (const member of listGuildMembers(interaction.guild)) {
       if (inspected >= limit) break;
@@ -240,7 +240,7 @@ async function bypassVerificationForMembers(interaction, limit = Infinity) {
   };
 
   try {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     for await (const member of listGuildMembers(interaction.guild)) {
       if (inspected >= limit) break;
@@ -300,7 +300,7 @@ async function handleVerify(interaction) {
     guildConfig.verifyNewMembers = interaction.options.getBoolean('enabled');
     await saveConfig();
     const state = guildConfig.verifyNewMembers ? 'включено' : 'выключено';
-    return interaction.reply({ content: `Автоматическое разрешение новым участникам ${state}.`, ephemeral: true });
+    return interaction.reply({ content: `Автоматическое разрешение новым участникам ${state}.`, flags: MessageFlags.Ephemeral });
   }
 
   if (!botCanManageRoles(interaction.guild)) {
@@ -314,9 +314,9 @@ async function handleVerify(interaction) {
     if (!member.manageable) return replyError(interaction, 'Бот не может управлять этим участником из-за иерархии ролей.');
     if (member.user.bot) return replyError(interaction, 'Нельзя подтверждать ботов этой командой.');
     if (!await bypassMemberVerification(member, 'Verification bypass approved by server administrator')) {
-      return interaction.reply({ content: `Для участника ${user} исключение из проверки уже включено.`, ephemeral: true });
+      return interaction.reply({ content: `Для участника ${user} исключение из проверки уже включено.`, flags: MessageFlags.Ephemeral });
     }
-    return interaction.reply({ content: `Для участника ${user} включено исключение из требований проверки Discord.`, ephemeral: true });
+    return interaction.reply({ content: `Для участника ${user} включено исключение из требований проверки Discord.`, flags: MessageFlags.Ephemeral });
   }
 
   const count = subcommand === 'batch'
@@ -338,7 +338,7 @@ async function handleRole(interaction) {
     guildConfig.autoRoleEnabled = interaction.options.getBoolean('enabled');
     await saveConfig();
     const state = guildConfig.autoRoleEnabled ? 'включена' : 'выключена';
-    return interaction.reply({ content: `Автовыдача роли ${role} ${state}.`, ephemeral: true });
+    return interaction.reply({ content: `Автовыдача роли ${role} ${state}.`, flags: MessageFlags.Ephemeral });
   }
 
   const role = interaction.options.getRole('role');
@@ -355,7 +355,7 @@ async function handleRole(interaction) {
     if (!member) return replyError(interaction, 'Участник не найден на этом сервере.');
     if (!member.manageable) return replyError(interaction, 'Бот не может управлять этим участником из-за иерархии ролей.');
     await member.roles.add(role, 'Role assigned by server moderator');
-    return interaction.reply({ content: `Роль ${role} выдана участнику ${user}.`, ephemeral: true });
+    return interaction.reply({ content: `Роль ${role} выдана участнику ${user}.`, flags: MessageFlags.Ephemeral });
   }
 
   await requestBulkConfirmation(interaction, role);
