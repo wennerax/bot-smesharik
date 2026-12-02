@@ -56,6 +56,17 @@ const PAGES = [
     ].join('\n'),
   },
   {
+    id: 'github',
+    label: 'Релизы GitHub',
+    emoji: '🔔',
+    title: 'ОБНОВЛЕНИЯ MIMIC',
+    body: [
+      '`/releases latest` — отправить последний релиз в канал обновлений.',
+      '`/releases auto enabled` — включить или выключить автоматические уведомления о новых релизах.',
+      'Те же действия доступны в `/settings` → **Релизы GitHub**.',
+    ].join('\n'),
+  },
+  {
     id: 'setup',
     label: 'Настройка',
     emoji: '⚙️',

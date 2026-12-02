@@ -18,7 +18,12 @@ const { handleSettingsInteraction } = require('./settings');
 const { addRows, addSeparator, addText, createPanel } = require('./ui');
 const { registerGuildCommands } = require('./register-commands');
 const { hasReachedTenure, normalizeMilestone } = require('./tenure');
-const { startGithubReleaseWatcher } = require('./github-releases');
+const {
+  DEFAULT_CHANNEL_ID,
+  checkForGithubReleases,
+  postLatestGithubRelease,
+  startGithubReleaseWatcher,
+} = require('./github-releases');
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'config.json');
 const PAGE_SIZE = 1000;
@@ -363,6 +368,38 @@ async function handleRole(interaction) {
   await requestBulkConfirmation(interaction, role);
 }
 
+async function handleReleases(interaction) {
+  const subcommand = interaction.options.getSubcommand();
+  const guildConfig = getGuildConfig(interaction.guildId);
+
+  if (subcommand === 'auto') {
+    guildConfig.githubReleaseAutoEnabled = interaction.options.getBoolean('enabled');
+    await saveConfig();
+    const state = guildConfig.githubReleaseAutoEnabled ? 'включены' : 'выключены';
+    await interaction.reply({
+      content: `Автоматические уведомления о релизах ${state}. Канал: <#${process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID}>.`,
+      flags: MessageFlags.Ephemeral,
+    });
+    if (guildConfig.githubReleaseAutoEnabled) {
+      void checkForGithubReleases({ client: interaction.client, config, saveConfig })
+        .catch((error) => console.error('[github-releases] Poll failed:', error.message));
+    }
+    return;
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const result = await postLatestGithubRelease({
+    client: interaction.client,
+    config,
+    saveConfig,
+  });
+  if (result.posted) {
+    return interaction.editReply(`Последний релиз **${result.release.tag_name}** отправлен в <#${process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID}>.`);
+  }
+  if (result.skipped) return interaction.editReply('Проверка релизов уже выполняется. Попробуйте ещё раз через минуту.');
+  return interaction.editReply('Не удалось найти опубликованный релиз для отправки.');
+}
+
 async function handleInteraction(interaction) {
   if (!interaction.inGuild()) return;
   if (!isAdministrator(interaction)) {
@@ -383,12 +420,37 @@ async function handleInteraction(interaction) {
       return await handleBulkConfirmation(interaction);
     }
     if (interaction.isChatInputCommand() && interaction.commandName === 'settings') {
-      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation, requestVerificationConfirmation, bypassMemberVerification, runServiceRoleSweep });
+      return await handleSettingsInteraction(interaction, {
+        getGuildConfig,
+        saveConfig,
+        roleIsManageable,
+        requestBulkConfirmation,
+        requestVerificationConfirmation,
+        bypassMemberVerification,
+        runServiceRoleSweep,
+        config,
+        checkForGithubReleases,
+        postLatestGithubRelease,
+        releaseChannelId: process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID,
+      });
     }
     if (interaction.customId?.startsWith('settings:')) {
-      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation, requestVerificationConfirmation, bypassMemberVerification, runServiceRoleSweep });
+      return await handleSettingsInteraction(interaction, {
+        getGuildConfig,
+        saveConfig,
+        roleIsManageable,
+        requestBulkConfirmation,
+        requestVerificationConfirmation,
+        bypassMemberVerification,
+        runServiceRoleSweep,
+        config,
+        checkForGithubReleases,
+        postLatestGithubRelease,
+        releaseChannelId: process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID,
+      });
     }
     if (!interaction.isChatInputCommand()) return;
+    if (interaction.commandName === 'releases') return await handleReleases(interaction);
     if (interaction.commandName === 'verify') await handleVerify(interaction);
     if (interaction.commandName === 'role') await handleRole(interaction);
   } catch (error) {

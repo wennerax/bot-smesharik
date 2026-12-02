@@ -85,4 +85,22 @@ const helpCommand = new SlashCommandBuilder()
   .setDescription('Открыть справочник команд сервера')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
-module.exports = [helpCommand, verifyCommand, roleCommand, settingsCommand];
+const releasesCommand = new SlashCommandBuilder()
+  .setName('releases')
+  .setDescription('Проверить и настроить уведомления о релизах mimic')
+  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName('latest')
+      .setDescription('Опубликовать последний релиз в канал обновлений'),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName('auto')
+      .setDescription('Включить или выключить автоматические уведомления')
+      .addBooleanOption((option) =>
+        option.setName('enabled').setDescription('Автопубликация новых релизов').setRequired(true),
+      ),
+  );
+
+module.exports = [helpCommand, releasesCommand, verifyCommand, roleCommand, settingsCommand];

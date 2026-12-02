@@ -135,6 +135,22 @@ function viewFor(section, guild, settings) {
     );
   }
 
+  if (section === 'github') {
+    const autoEnabled = settings.githubReleaseAutoEnabled !== false;
+    return makePanel(
+      guild,
+      'РЕЛИЗЫ MIMIC',
+      `**Репозиторий**\nTimon2306/mimic-discord\n\n**Автопубликация**\n${autoEnabled ? 'ВКЛЮЧЕНА' : 'ВЫКЛЮЧЕНА'}\n\nНовые версии появляются в канале обновлений. Ручная проверка отправляет текущий последний релиз.`,
+      [
+        new ActionRowBuilder().addComponents(
+          button('settings:github-latest', 'Отправить последний релиз', ButtonStyle.Primary),
+          button('settings:github-auto-toggle', autoEnabled ? 'Выключить авто' : 'Включить авто', autoEnabled ? ButtonStyle.Danger : ButtonStyle.Success),
+          button('settings:home', '⌂ Главная'),
+        ),
+      ],
+    );
+  }
+
   const serviceCount = (settings.serviceRoles ?? []).length;
   return makePanel(
     guild,
@@ -144,6 +160,7 @@ function viewFor(section, guild, settings) {
       button('settings:open:verify', 'Подтверждение'),
       button('settings:open:roles', 'Автовыдача роли'),
       button('settings:open:service', 'Выслуга'),
+      button('settings:open:github', 'Релизы GitHub'),
     )],
   );
 }
@@ -170,6 +187,32 @@ async function handleSettingsInteraction(interaction, context) {
     if (customId === 'settings:open:verify') return showSettings(interaction, 'verify', context);
     if (customId === 'settings:open:roles') return showSettings(interaction, 'roles', context);
     if (customId === 'settings:open:service') return showSettings(interaction, 'service', context);
+    if (customId === 'settings:open:github') return showSettings(interaction, 'github', context);
+
+    if (customId === 'settings:github-auto-toggle') {
+      settings.githubReleaseAutoEnabled = settings.githubReleaseAutoEnabled === false;
+      await context.saveConfig();
+      await showSettings(interaction, 'github', context);
+      if (settings.githubReleaseAutoEnabled) {
+        void context.checkForGithubReleases({ client: interaction.client, config: context.config, saveConfig: context.saveConfig })
+          .catch((error) => console.error('[github-releases] Poll failed:', error.message));
+      }
+      return;
+    }
+
+    if (customId === 'settings:github-latest') {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const result = await context.postLatestGithubRelease({
+        client: interaction.client,
+        config: context.config,
+        saveConfig: context.saveConfig,
+      });
+      if (result.posted) {
+        return interaction.editReply(`Последний релиз **${result.release.tag_name}** отправлен в <#${context.releaseChannelId}>.`);
+      }
+      if (result.skipped) return interaction.editReply('Проверка релизов уже выполняется. Попробуйте ещё раз через минуту.');
+      return interaction.editReply('Не удалось найти опубликованный релиз для отправки.');
+    }
 
     if (customId === 'settings:verify-toggle') {
       settings.verifyNewMembers = !settings.verifyNewMembers;

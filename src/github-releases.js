@@ -33,6 +33,37 @@ async function getReleaseChannel(client, channelId) {
   return channel;
 }
 
+async function fetchPublishedReleases(fetchImpl) {
+  const response = await fetchImpl(RELEASES_URL, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': USER_AGENT,
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+    signal: AbortSignal.timeout(10_000),
+  });
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`GitHub API returned ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`);
+  }
+
+  const data = await response.json();
+  if (!Array.isArray(data)) throw new Error('GitHub API returned an invalid releases list');
+
+  return data
+    .filter((release) => !release.draft && release.published_at && release.html_url)
+    .sort((left, right) => Date.parse(right.published_at) - Date.parse(left.published_at));
+}
+
+async function sendRelease(client, release, channelId) {
+  const channel = await getReleaseChannel(client, channelId);
+  await channel.send({
+    embeds: [releaseEmbed(release)],
+    allowedMentions: { parse: [] },
+  });
+}
+
 async function checkForGithubReleases({
   client,
   config,
@@ -44,26 +75,7 @@ async function checkForGithubReleases({
   pollInProgress = true;
 
   try {
-    const response = await fetchImpl(RELEASES_URL, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'User-Agent': USER_AGENT,
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-      signal: AbortSignal.timeout(10_000),
-    });
-
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      throw new Error(`GitHub API returned ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`);
-    }
-
-    const data = await response.json();
-    if (!Array.isArray(data)) throw new Error('GitHub API returned an invalid releases list');
-
-    const releases = data
-      .filter((release) => !release.draft && release.published_at && release.html_url)
-      .sort((left, right) => Date.parse(right.published_at) - Date.parse(left.published_at));
+    const releases = await fetchPublishedReleases(fetchImpl);
     if (releases.length === 0) return { baseline: false, posted: 0 };
 
     const latest = releases[0];
@@ -87,13 +99,9 @@ async function checkForGithubReleases({
 
     if (newReleases.length === 0) return { baseline: false, posted: 0 };
 
-    const channel = await getReleaseChannel(client, channelId);
     let posted = 0;
     for (const release of newReleases) {
-      await channel.send({
-        embeds: [releaseEmbed(release)],
-        allowedMentions: { parse: [] },
-      });
+      await sendRelease(client, release, channelId);
       config.githubReleaseCursor = {
         releaseId: String(release.id),
         publishedAt: release.published_at,
@@ -109,8 +117,36 @@ async function checkForGithubReleases({
   }
 }
 
-function startGithubReleaseWatcher(client, config, saveConfig) {
+async function postLatestGithubRelease({
+  client,
+  config,
+  saveConfig,
+  fetchImpl = globalThis.fetch,
+  channelId = process.env.GITHUB_RELEASE_CHANNEL_ID || DEFAULT_CHANNEL_ID,
+}) {
+  if (pollInProgress) return { skipped: 'release check already running' };
+  pollInProgress = true;
+
+  try {
+    const [latest] = await fetchPublishedReleases(fetchImpl);
+    if (!latest) return { posted: false, reason: 'no published releases found' };
+
+    await sendRelease(client, latest, channelId);
+    config.githubReleaseCursor = {
+      releaseId: String(latest.id),
+      publishedAt: latest.published_at,
+    };
+    await saveConfig();
+    console.info(`[github-releases] Manually posted ${REPOSITORY} ${latest.tag_name} to ${channelId}`);
+    return { posted: true, release: latest };
+  } finally {
+    pollInProgress = false;
+  }
+}
+
+function startGithubReleaseWatcher(client, config, saveConfig, guildId = process.env.GUILD_ID) {
   const poll = () => {
+    if (config[guildId]?.githubReleaseAutoEnabled === false) return;
     void checkForGithubReleases({ client, config, saveConfig }).catch((error) => {
       console.error('[github-releases] Poll failed:', error.message);
     });
@@ -127,5 +163,6 @@ module.exports = {
   POLL_INTERVAL,
   REPOSITORY,
   checkForGithubReleases,
+  postLatestGithubRelease,
   startGithubReleaseWatcher,
 };
