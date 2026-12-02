@@ -9,6 +9,7 @@ const {
   ButtonStyle,
   Client,
   GatewayIntentBits,
+  GuildMemberFlags,
   MessageFlags,
   PermissionFlagsBits,
 } = require('discord.js');
@@ -168,6 +169,100 @@ async function requestBulkConfirmation(interaction, role, limit = Infinity) {
   });
 }
 
+async function requestVerificationConfirmation(interaction, limit = Infinity) {
+  const token = randomUUID();
+  pendingBulkActions.set(token, {
+    guildId: interaction.guildId,
+    userId: interaction.user.id,
+    limit,
+    verification: true,
+  });
+  const expiry = setTimeout(() => pendingBulkActions.delete(token), 60_000);
+  expiry.unref?.();
+
+  const target = Number.isFinite(limit)
+    ? `до **${limit}** участников`
+    : 'всех участников';
+  const panel = createPanel(interaction.guild, interaction.guild.name, 'ПОДТВЕРЖДЕНИЕ УЧАСТНИКОВ');
+  addText(panel, `### 🛡️ Разрешить доступ\nДля ${target} будет включено исключение из требований проверки Discord.`);
+  addSeparator(panel);
+  addRows(panel, [new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`bulk:confirm:${token}`)
+      .setLabel('Подтвердить')
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId(`bulk:cancel:${token}`)
+      .setLabel('Отмена')
+      .setStyle(ButtonStyle.Secondary),
+  )]);
+  addText(panel, '-# ДЕЙСТВИЕ ДЕЙСТВИТЕЛЬНО 60 СЕКУНД');
+  return interaction.reply({
+    components: [panel],
+    flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
+  });
+}
+
+async function bypassMemberVerification(member, reason) {
+  if (member.flags.has(GuildMemberFlags.BypassesVerification)) return false;
+  await member.setFlags(
+    member.flags.bitfield | GuildMemberFlags.BypassesVerification,
+    reason,
+  );
+  return true;
+}
+
+async function bypassVerificationForMembers(interaction, limit = Infinity) {
+  const guildId = interaction.guildId;
+  if (activeBulkGuilds.has(guildId)) {
+    return replyError(interaction, 'На этом сервере уже выполняется массовое действие.');
+  }
+  activeBulkGuilds.add(guildId);
+
+  let confirmed = 0;
+  let failed = 0;
+  let inspected = 0;
+  let batch = [];
+
+  const updateBatch = async () => {
+    const results = await Promise.all(batch.map(async (member) => {
+      try {
+        await bypassMemberVerification(member, 'Member verification bypass approved by server administrator');
+        return true;
+      } catch (error) {
+        console.warn(`Could not bypass verification for ${member.id}:`, error.message);
+        return false;
+      }
+    }));
+    confirmed += results.filter(Boolean).length;
+    failed += results.filter((result) => !result).length;
+    batch = [];
+  };
+
+  try {
+    await interaction.deferReply({ ephemeral: true });
+
+    for await (const member of listGuildMembers(interaction.guild)) {
+      if (inspected >= limit) break;
+      if (member.user.bot || member.flags.has(GuildMemberFlags.BypassesVerification)) continue;
+      inspected += 1;
+      if (!member.manageable) {
+        failed += 1;
+        continue;
+      }
+      batch.push(member);
+      if (batch.length >= PARALLEL_ROLE_UPDATES) await updateBatch();
+    }
+    if (batch.length) await updateBatch();
+
+    await interaction.editReply(
+      `Готово. Исключение из требований проверки включено для участников: ${confirmed}. Не удалось: ${failed}.`,
+    );
+  } finally {
+    activeBulkGuilds.delete(guildId);
+  }
+}
+
 async function handleBulkConfirmation(interaction) {
   const match = interaction.customId.match(/^bulk:(confirm|cancel):([\da-f-]+)$/i);
   if (!match) return false;
@@ -183,6 +278,13 @@ async function handleBulkConfirmation(interaction) {
     return interaction.update({ content: 'Массовая выдача отменена.', embeds: [], components: [] });
   }
 
+  if (pending.verification) {
+    if (!botCanManageRoles(interaction.guild)) {
+      return replyError(interaction, 'Боту нужно разрешение «Управлять ролями» для изменения флага проверки.');
+    }
+    return bypassVerificationForMembers(interaction, pending.limit);
+  }
+
   const role = interaction.guild.roles.cache.get(pending.roleId);
   if (!roleIsManageable(interaction.guild, role) || !botCanManageRoles(interaction.guild)) {
     return replyError(interaction, 'Роль больше недоступна боту. Проверьте права и иерархию ролей.');
@@ -194,32 +296,15 @@ async function handleVerify(interaction) {
   const subcommand = interaction.options.getSubcommand();
   const guildConfig = getGuildConfig(interaction.guildId);
 
-  if (subcommand === 'set-role') {
-    const role = interaction.options.getRole('role');
-    if (!roleIsManageable(interaction.guild, role)) {
-      return replyError(interaction, 'Бот не может управлять этой ролью. Поднимите его роль выше неё.');
-    }
-    guildConfig.verificationRoleId = role.id;
-    await saveConfig();
-    return interaction.reply({ content: `Роль подтверждения установлена: ${role}.`, ephemeral: true });
-  }
-
   if (subcommand === 'auto') {
-    if (!guildConfig.verificationRoleId) {
-      return replyError(interaction, 'Сначала задайте роль командой `/verify set-role`.');
-    }
     guildConfig.verifyNewMembers = interaction.options.getBoolean('enabled');
     await saveConfig();
     const state = guildConfig.verifyNewMembers ? 'включено' : 'выключено';
-    return interaction.reply({ content: `Автоподтверждение новых участников ${state}.`, ephemeral: true });
+    return interaction.reply({ content: `Автоматическое разрешение новым участникам ${state}.`, ephemeral: true });
   }
 
-  const role = interaction.guild.roles.cache.get(guildConfig.verificationRoleId);
-  if (!role || !roleIsManageable(interaction.guild, role)) {
-    return replyError(interaction, 'Роль подтверждения не настроена или недоступна. Используйте `/verify set-role`.');
-  }
   if (!botCanManageRoles(interaction.guild)) {
-    return replyError(interaction, 'Боту нужно разрешение «Управлять ролями».');
+    return replyError(interaction, 'Боту нужно разрешение «Управлять ролями» для изменения флага проверки.');
   }
 
   if (subcommand === 'member') {
@@ -227,14 +312,17 @@ async function handleVerify(interaction) {
     const member = await interaction.guild.members.fetch(user.id).catch(() => null);
     if (!member) return replyError(interaction, 'Участник не найден на этом сервере.');
     if (!member.manageable) return replyError(interaction, 'Бот не может управлять этим участником из-за иерархии ролей.');
-    await member.roles.add(role, 'Member verified by server moderator');
-    return interaction.reply({ content: `Участник ${user} подтвержден ролью ${role}.`, ephemeral: true });
+    if (member.user.bot) return replyError(interaction, 'Нельзя подтверждать ботов этой командой.');
+    if (!await bypassMemberVerification(member, 'Verification bypass approved by server administrator')) {
+      return interaction.reply({ content: `Для участника ${user} исключение из проверки уже включено.`, ephemeral: true });
+    }
+    return interaction.reply({ content: `Для участника ${user} включено исключение из требований проверки Discord.`, ephemeral: true });
   }
 
   const count = subcommand === 'batch'
     ? interaction.options.getInteger('count')
     : Infinity;
-  await requestBulkConfirmation(interaction, role, count);
+  await requestVerificationConfirmation(interaction, count);
 }
 
 async function handleRole(interaction) {
@@ -293,10 +381,10 @@ async function handleInteraction(interaction) {
       return await handleBulkConfirmation(interaction);
     }
     if (interaction.isChatInputCommand() && interaction.commandName === 'settings') {
-      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation });
+      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation, requestVerificationConfirmation, bypassMemberVerification });
     }
     if (interaction.customId?.startsWith('settings:')) {
-      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation });
+      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation, requestVerificationConfirmation, bypassMemberVerification });
     }
     if (!interaction.isChatInputCommand()) return;
     if (interaction.commandName === 'verify') await handleVerify(interaction);
@@ -386,10 +474,15 @@ async function main() {
     const guildConfig = config[member.guild.id];
     if (!guildConfig) return;
 
-    const roleIds = new Set();
-    if (guildConfig.verifyNewMembers && guildConfig.verificationRoleId) {
-      roleIds.add(guildConfig.verificationRoleId);
+    if (guildConfig.verifyNewMembers && botCanManageRoles(member.guild) && member.manageable) {
+      try {
+        await bypassMemberVerification(member, 'Automatic verification bypass for new member');
+      } catch (error) {
+        console.warn(`Could not bypass verification for new member ${member.id}:`, error.message);
+      }
     }
+
+    const roleIds = new Set();
     if (guildConfig.autoRoleEnabled && guildConfig.autoRoleId) {
       roleIds.add(guildConfig.autoRoleId);
     }

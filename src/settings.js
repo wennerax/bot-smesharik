@@ -61,25 +61,18 @@ function viewFor(section, guild, settings) {
     return makePanel(
       guild,
       'ПОДТВЕРЖДЕНИЕ УЧАСТНИКОВ',
-      `**Роль подтверждения**\n${roleLabel(guild, settings.verificationRoleId)}\n\n**Новые участники**\nАвтовыдача: ${enabled ? '**ВКЛЮЧЕНА**' : 'выключена'}`,
+      `**Новые участники**\nАвтоматическое разрешение: ${enabled ? '**ВКЛЮЧЕНО**' : 'выключено'}\n\nПри подтверждении бот включает исключение из требований проверки Discord, не выдавая роль.`,
       [
-        roleSelect('settings:verify-role', 'Выбрать роль подтверждения'),
         new ActionRowBuilder().addComponents(
           new UserSelectMenuBuilder()
             .setCustomId('settings:verify-member')
             .setPlaceholder('Выбрать участника для подтверждения')
             .setMinValues(1)
-            .setMaxValues(1)
-            .setDisabled(!settings.verificationRoleId),
+            .setMaxValues(1),
         ),
         new ActionRowBuilder().addComponents(
-          button('settings:verify-toggle', enabled ? 'Выключить автовыдачу' : 'Включить автовыдачу', enabled ? ButtonStyle.Danger : ButtonStyle.Success, !settings.verificationRoleId),
-          button('settings:verify-all', 'Подтвердить всех', ButtonStyle.Danger, !settings.verificationRoleId),
-          button('settings:home', '← Главное меню'),
-        ),
-        new ActionRowBuilder().addComponents(
-          button('settings:verify-toggle', enabled ? 'Отключить авто' : 'Включить авто', enabled ? ButtonStyle.Danger : ButtonStyle.Success, !settings.verificationRoleId),
-          button('settings:verify-all', 'Подтвердить всех', ButtonStyle.Danger, !settings.verificationRoleId),
+          button('settings:verify-toggle', enabled ? 'Выключить авто' : 'Включить авто', enabled ? ButtonStyle.Danger : ButtonStyle.Success),
+          button('settings:verify-all', 'Подтвердить всех', ButtonStyle.Danger),
           button('settings:home', '⌂ Главная'),
         ),
       ],
@@ -140,7 +133,7 @@ function viewFor(section, guild, settings) {
   return makePanel(
     guild,
     'ЦЕНТР УПРАВЛЕНИЯ',
-    `**Squad Смешарики**\nУправление подтверждением, ролями и наградами за выслугу.\n\n🛡️ Подтверждение: ${roleLabel(guild, settings.verificationRoleId)}\n🎖️ Роль новичкам: ${roleLabel(guild, settings.autoRoleId)}\n⏳ Ступеней выслуги: **${serviceCount}**`,
+    `**Squad Смешарики**\nУправление подтверждением доступа, ролями и наградами за выслугу.\n\n🛡️ Авторазрешение новичкам: ${settings.verifyNewMembers ? 'включено' : 'выключено'}\n🎖️ Роль новичкам: ${roleLabel(guild, settings.autoRoleId)}\n⏳ Ступеней выслуги: **${serviceCount}**`,
     [new ActionRowBuilder().addComponents(
       button('settings:open:verify', 'Подтверждение'),
       button('settings:open:roles', 'Автовыдача роли'),
@@ -173,9 +166,6 @@ async function handleSettingsInteraction(interaction, context) {
     if (customId === 'settings:open:service') return showSettings(interaction, 'service', context);
 
     if (customId === 'settings:verify-toggle') {
-      if (!settings.verificationRoleId) {
-        return interaction.reply({ content: 'Сначала выберите роль подтверждения.', ephemeral: true });
-      }
       settings.verifyNewMembers = !settings.verifyNewMembers;
       await context.saveConfig();
       return showSettings(interaction, 'verify', context);
@@ -234,9 +224,10 @@ async function handleSettingsInteraction(interaction, context) {
     }
 
     if (customId === 'settings:verify-all' || customId === 'settings:auto-fill') {
-      const roleId = customId === 'settings:verify-all'
-        ? settings.verificationRoleId
-        : settings.autoRoleId;
+      if (customId === 'settings:verify-all') {
+        return context.requestVerificationConfirmation(interaction);
+      }
+      const roleId = settings.autoRoleId;
       const role = interaction.guild.roles.cache.get(roleId);
       if (!context.roleIsManageable(interaction.guild, role)) {
         return interaction.reply({ content: 'Сначала выберите доступную боту роль.', ephemeral: true });
@@ -249,12 +240,6 @@ async function handleSettingsInteraction(interaction, context) {
     const role = interaction.guild.roles.cache.get(interaction.values[0]);
     if (!context.roleIsManageable(interaction.guild, role)) {
       return interaction.reply({ content: 'Бот не может управлять этой ролью. Поднимите его роль выше неё.', ephemeral: true });
-    }
-
-    if (customId === 'settings:verify-role') {
-      settings.verificationRoleId = role.id;
-      await context.saveConfig();
-      return showSettings(interaction, 'verify', context);
     }
 
     if (customId === 'settings:auto-role') {
@@ -287,21 +272,24 @@ async function handleSettingsInteraction(interaction, context) {
   }
 
   if (interaction.isUserSelectMenu()) {
-    const roleId = customId === 'settings:verify-member'
-      ? settings.verificationRoleId
-      : customId === 'settings:auto-member'
-        ? settings.autoRoleId
-        : null;
-    if (!roleId) return interaction.reply({ content: 'Сначала выберите роль в этом разделе.', ephemeral: true });
-
-    const role = interaction.guild.roles.cache.get(roleId);
-    if (!context.roleIsManageable(interaction.guild, role)) {
-      return interaction.reply({ content: 'Бот не может управлять этой ролью. Проверьте иерархию ролей.', ephemeral: true });
-    }
     const member = await interaction.guild.members.fetch(interaction.values[0]).catch(() => null);
     if (!member) return interaction.reply({ content: 'Участник не найден на сервере.', ephemeral: true });
     if (!member.manageable) {
       return interaction.reply({ content: 'Бот не может управлять этим участником из-за иерархии ролей.', ephemeral: true });
+    }
+
+    if (customId === 'settings:verify-member') {
+      if (member.user.bot) return interaction.reply({ content: 'Нельзя подтверждать ботов этой командой.', ephemeral: true });
+      const changed = await context.bypassMemberVerification(member, 'Verification bypass approved by server administrator');
+      const result = changed ? 'исключение из требований проверки включено' : 'исключение из требований проверки уже включено';
+      return interaction.reply({ content: `Для участника ${member.user} ${result}.`, ephemeral: true });
+    }
+
+    const roleId = customId === 'settings:auto-member' ? settings.autoRoleId : null;
+    if (!roleId) return interaction.reply({ content: 'Сначала выберите роль в этом разделе.', ephemeral: true });
+    const role = interaction.guild.roles.cache.get(roleId);
+    if (!context.roleIsManageable(interaction.guild, role)) {
+      return interaction.reply({ content: 'Бот не может управлять этой ролью. Проверьте иерархию ролей.', ephemeral: true });
     }
     await member.roles.add(role, 'Role assigned from the server settings panel');
     return interaction.reply({ content: `Роль ${role} выдана участнику ${member.user}.`, ephemeral: true });

@@ -5,20 +5,12 @@ const {
 
 const verifyCommand = new SlashCommandBuilder()
   .setName('verify')
-  .setDescription('Подтвердить участника выдачей роли')
+  .setDescription('Разрешить участнику доступ без роли подтверждения')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
   .addSubcommand((subcommand) =>
     subcommand
-      .setName('set-role')
-      .setDescription('Выбрать роль подтвержденного участника')
-      .addRoleOption((option) =>
-        option.setName('role').setDescription('Роль подтверждения').setRequired(true),
-      ),
-  )
-  .addSubcommand((subcommand) =>
-    subcommand
       .setName('member')
-      .setDescription('Подтвердить одного участника')
+      .setDescription('Разрешить выбранному участнику доступ без роли')
       .addUserOption((option) =>
         option.setName('user').setDescription('Участник').setRequired(true),
       ),
@@ -26,7 +18,7 @@ const verifyCommand = new SlashCommandBuilder()
   .addSubcommand((subcommand) =>
     subcommand
       .setName('batch')
-      .setDescription('Подтвердить несколько участников без роли')
+      .setDescription('Разрешить доступ выбранному количеству участников')
       .addIntegerOption((option) =>
         option
           .setName('count')
@@ -37,14 +29,14 @@ const verifyCommand = new SlashCommandBuilder()
       ),
   )
   .addSubcommand((subcommand) =>
-    subcommand.setName('all').setDescription('Подтвердить всех участников без роли'),
+    subcommand.setName('all').setDescription('Разрешить доступ всем участникам'),
   )
   .addSubcommand((subcommand) =>
     subcommand
       .setName('auto')
-      .setDescription('Включить или выключить подтверждение новых участников')
+      .setDescription('Автоматически разрешать доступ новым участникам')
       .addBooleanOption((option) =>
-        option.setName('enabled').setDescription('Автоматически выдавать роль').setRequired(true),
+        option.setName('enabled').setDescription('Авторазрешение доступа').setRequired(true),
       ),
   );
 
