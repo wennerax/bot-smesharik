@@ -48,8 +48,8 @@ function getGuildConfig(guildId) {
   return config[guildId];
 }
 
-function canManageRoles(interaction) {
-  return interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles) ?? false;
+function isAdministrator(interaction) {
+  return interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ?? false;
 }
 
 function botCanManageRoles(guild) {
@@ -274,6 +274,9 @@ async function handleRole(interaction) {
 
 async function handleInteraction(interaction) {
   if (!interaction.inGuild()) return;
+  if (!isAdministrator(interaction)) {
+    return replyError(interaction, 'Команды бота доступны только администраторам сервера.');
+  }
   if ((interaction.isChatInputCommand() && interaction.commandName === 'help')
     || interaction.customId?.startsWith('help:')) {
     try {
@@ -282,9 +285,6 @@ async function handleInteraction(interaction) {
       console.error(`Help interaction ${interaction.customId ?? 'command'} failed:`, error);
       return replyError(interaction, 'Не удалось открыть справку. Попробуйте ещё раз.');
     }
-  }
-  if (!canManageRoles(interaction)) {
-    return replyError(interaction, 'Для этой команды нужно разрешение «Управлять ролями».');
   }
 
   try {

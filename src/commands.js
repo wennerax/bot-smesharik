@@ -6,7 +6,7 @@ const {
 const verifyCommand = new SlashCommandBuilder()
   .setName('verify')
   .setDescription('Подтвердить участника выдачей роли')
-  .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
+  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
   .addSubcommand((subcommand) =>
     subcommand
       .setName('set-role')
@@ -51,7 +51,7 @@ const verifyCommand = new SlashCommandBuilder()
 const roleCommand = new SlashCommandBuilder()
   .setName('role')
   .setDescription('Управление ролями участников')
-  .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
+  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
   .addSubcommand((subcommand) =>
     subcommand
       .setName('give')
@@ -86,10 +86,11 @@ const roleCommand = new SlashCommandBuilder()
 const settingsCommand = new SlashCommandBuilder()
   .setName('settings')
   .setDescription('Открыть панель настройки бота')
-  .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles);
+  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 const helpCommand = new SlashCommandBuilder()
   .setName('help')
-  .setDescription('Открыть справочник команд сервера');
+  .setDescription('Открыть справочник команд сервера')
+  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 module.exports = [helpCommand, verifyCommand, roleCommand, settingsCommand];
