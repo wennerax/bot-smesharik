@@ -397,52 +397,116 @@ async function handleInteraction(interaction) {
 }
 
 async function runServiceRoleSweep(client) {
-  if (serviceSweepInProgress) return;
+  if (serviceSweepInProgress) return null;
   serviceSweepInProgress = true;
+  const summaries = [];
 
   try {
     for (const guild of client.guilds.cache.values()) {
       const guildConfig = config[guild.id];
-      if (guildConfig?.serviceRolesEnabled === false) continue;
+      const summary = {
+        guildId: guild.id,
+        guildName: guild.name,
+        enabled: guildConfig?.serviceRolesEnabled !== false,
+        configuredMilestones: 0,
+        usableMilestones: 0,
+        membersScanned: 0,
+        assigned: 0,
+        alreadyHasRole: 0,
+        notDue: 0,
+        unmanageableMembers: 0,
+        missingRoles: 0,
+        unmanageableRoles: 0,
+        failed: 0,
+        reason: null,
+      };
 
-      const milestones = (guildConfig?.serviceRoles ?? [])
+      if (!summary.enabled) {
+        summary.reason = 'automatic assignment is disabled';
+        summaries.push(summary);
+        console.info('[tenure]', JSON.stringify(summary));
+        continue;
+      }
+
+      const normalizedMilestones = (guildConfig?.serviceRoles ?? [])
         .map(normalizeMilestone)
-        .filter(Boolean)
-        .map((milestone) => ({
-          ...milestone,
-          role: guild.roles.cache.get(milestone.roleId),
-        }))
-        .filter((milestone) => roleIsManageable(guild, milestone.role));
-      if (milestones.length === 0 || !botCanManageRoles(guild)) continue;
+        .filter(Boolean);
+      summary.configuredMilestones = normalizedMilestones.length;
+      const milestones = normalizedMilestones.flatMap((milestone) => {
+        const role = guild.roles.cache.get(milestone.roleId);
+        if (!role) {
+          summary.missingRoles += 1;
+          return [];
+        }
+        if (!roleIsManageable(guild, role)) {
+          summary.unmanageableRoles += 1;
+          return [];
+        }
+        return [{ ...milestone, role }];
+      });
+      summary.usableMilestones = milestones.length;
+
+      if (!botCanManageRoles(guild)) {
+        summary.reason = 'bot is missing Manage Roles permission';
+        summaries.push(summary);
+        console.info('[tenure]', JSON.stringify(summary));
+        continue;
+      }
+      if (milestones.length === 0) {
+        summary.reason = 'no usable tenure milestones configured';
+        summaries.push(summary);
+        console.info('[tenure]', JSON.stringify(summary));
+        continue;
+      }
 
       let batch = [];
       const updateBatch = async () => {
-        await Promise.all(batch.map(async ({ member, role }) => {
+        const results = await Promise.all(batch.map(async ({ member, role }) => {
           try {
             await member.roles.add(role, 'Member reached configured server tenure');
+            return true;
           } catch (error) {
             console.warn(`Could not assign tenure role ${role.id} to ${member.id}:`, error.message);
+            return false;
           }
         }));
+        summary.assigned += results.filter(Boolean).length;
+        summary.failed += results.filter((result) => !result).length;
         batch = [];
       };
 
       for await (const member of listGuildMembers(guild)) {
-        if (member.user.bot || !member.manageable || !member.joinedAt) continue;
+        if (member.user.bot) continue;
+        summary.membersScanned += 1;
+        if (!member.joinedAt) continue;
         for (const milestone of milestones) {
           const { role } = milestone;
-          if (!hasReachedTenure(member.joinedAt, milestone) || member.roles.cache.has(role.id)) continue;
+          if (member.roles.cache.has(role.id)) {
+            summary.alreadyHasRole += 1;
+            continue;
+          }
+          if (!hasReachedTenure(member.joinedAt, milestone)) {
+            summary.notDue += 1;
+            continue;
+          }
+          if (!member.manageable) {
+            summary.unmanageableMembers += 1;
+            continue;
+          }
           batch.push({ member, role });
           if (batch.length >= PARALLEL_ROLE_UPDATES) await updateBatch();
         }
       }
       if (batch.length) await updateBatch();
+      summaries.push(summary);
+      console.info('[tenure]', JSON.stringify(summary));
     }
   } catch (error) {
     console.error('Tenure role scan failed:', error);
   } finally {
     serviceSweepInProgress = false;
   }
+  return summaries;
 }
 
 async function main() {

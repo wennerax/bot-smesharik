@@ -128,6 +128,7 @@ function viewFor(section, guild, settings) {
           button('settings:service-add', '+ Добавить срок', ButtonStyle.Primary, milestones.length >= MAX_SERVICE_MILESTONES),
           button('settings:service-remove', 'Удалить ступень', ButtonStyle.Danger, milestones.length === 0),
           button('settings:service-auto-toggle', autoEnabled ? 'Выключить авто' : 'Включить авто', autoEnabled ? ButtonStyle.Danger : ButtonStyle.Success, milestones.length === 0),
+          button('settings:service-check', 'Проверить сейчас', ButtonStyle.Primary, milestones.length === 0),
         ),
         homeRow(),
       ],
@@ -197,6 +198,21 @@ async function handleSettingsInteraction(interaction, context) {
         void context.runServiceRoleSweep(interaction.client);
       }
       return;
+    }
+
+    if (customId === 'settings:service-check') {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const summaries = await context.runServiceRoleSweep(interaction.client);
+      const summary = summaries?.find((item) => item.guildId === interaction.guildId);
+      if (!summary) {
+        return interaction.editReply('Проверка уже выполняется или не смогла завершиться. Посмотрите журнал бота.');
+      }
+      if (summary.reason) {
+        return interaction.editReply(`Проверка не выполнена: ${summary.reason}.`);
+      }
+      return interaction.editReply(
+        `Проверка завершена. Участников проверено: ${summary.membersScanned}; ролей выдано: ${summary.assigned}; роль уже была: ${summary.alreadyHasRole}; срок ещё не наступил: ${summary.notDue}; участники выше роли бота: ${summary.unmanageableMembers}; недоступные боту роли: ${summary.unmanageableRoles}; ошибок выдачи: ${summary.failed}.`,
+      );
     }
 
     if (customId === 'settings:service-add') {
