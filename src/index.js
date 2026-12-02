@@ -1,0 +1,407 @@
+require('dotenv').config();
+
+const { randomUUID } = require('node:crypto');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  Client,
+  GatewayIntentBits,
+  MessageFlags,
+  PermissionFlagsBits,
+} = require('discord.js');
+const { handleHelpInteraction } = require('./help');
+const { handleSettingsInteraction } = require('./settings');
+const { addRows, addSeparator, addText, createPanel } = require('./ui');
+
+const CONFIG_PATH = path.join(__dirname, '..', 'data', 'config.json');
+const PAGE_SIZE = 1000;
+const PARALLEL_ROLE_UPDATES = 5;
+const SERVICE_SCAN_INTERVAL = 6 * 60 * 60 * 1000;
+let config = {};
+let configWrite = Promise.resolve();
+let serviceSweepInProgress = false;
+const pendingBulkActions = new Map();
+const activeBulkGuilds = new Set();
+
+async function loadConfig() {
+  try {
+    config = JSON.parse(await fs.readFile(CONFIG_PATH, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    config = {};
+  }
+}
+
+function saveConfig() {
+  configWrite = configWrite.then(async () => {
+    await fs.mkdir(path.dirname(CONFIG_PATH), { recursive: true });
+    await fs.writeFile(CONFIG_PATH, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+  });
+  return configWrite;
+}
+
+function getGuildConfig(guildId) {
+  config[guildId] ??= {};
+  return config[guildId];
+}
+
+function canManageRoles(interaction) {
+  return interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles) ?? false;
+}
+
+function botCanManageRoles(guild) {
+  return guild.members.me?.permissions.has(PermissionFlagsBits.ManageRoles) ?? false;
+}
+
+function roleIsManageable(guild, role) {
+  return role && role.guild.id === guild.id && role.editable;
+}
+
+async function replyError(interaction, message) {
+  if (interaction.deferred || interaction.replied) {
+    await interaction.editReply({ content: message });
+  } else {
+    await interaction.reply({ content: message, ephemeral: true });
+  }
+}
+
+async function* listGuildMembers(guild) {
+  let after;
+  while (true) {
+    const page = await guild.members.list({
+      limit: PAGE_SIZE,
+      ...(after ? { after } : {}),
+    });
+    if (page.size === 0) return;
+    yield* page.values();
+    if (page.size < PAGE_SIZE) return;
+    after = page.last().id;
+  }
+}
+
+async function addRoleToMembers(interaction, role, limit = Infinity) {
+  const guildId = interaction.guildId;
+  if (activeBulkGuilds.has(guildId)) {
+    return replyError(interaction, 'На этом сервере уже выполняется массовая выдача ролей.');
+  }
+  activeBulkGuilds.add(guildId);
+
+  let added = 0;
+  let failed = 0;
+  let inspected = 0;
+  let batch = [];
+
+  const updateBatch = async () => {
+    const results = await Promise.all(batch.map(async (member) => {
+      try {
+        await member.roles.add(role, 'Role assigned by server management command');
+        return true;
+      } catch (error) {
+        console.warn(`Could not add role ${role.id} to member ${member.id}:`, error.message);
+        return false;
+      }
+    }));
+    added += results.filter(Boolean).length;
+    failed += results.length - results.filter(Boolean).length;
+    batch = [];
+  };
+
+  try {
+    await interaction.deferReply({ ephemeral: true });
+
+    for await (const member of listGuildMembers(interaction.guild)) {
+      if (inspected >= limit) break;
+      if (member.user.bot || member.roles.cache.has(role.id)) continue;
+      inspected += 1;
+      if (!member.manageable) {
+        failed += 1;
+        continue;
+      }
+      batch.push(member);
+      if (batch.length >= PARALLEL_ROLE_UPDATES) await updateBatch();
+    }
+    if (batch.length) await updateBatch();
+
+    await interaction.editReply(
+      `Готово. Выдана роль ${role} участникам: ${added}. Не удалось: ${failed}.`,
+    );
+  } finally {
+    activeBulkGuilds.delete(guildId);
+  }
+}
+
+async function requestBulkConfirmation(interaction, role, limit = Infinity) {
+  const token = randomUUID();
+  pendingBulkActions.set(token, {
+    guildId: interaction.guildId,
+    userId: interaction.user.id,
+    roleId: role.id,
+    limit,
+  });
+  const expiry = setTimeout(() => pendingBulkActions.delete(token), 60_000);
+  expiry.unref?.();
+
+  const target = Number.isFinite(limit)
+    ? `до **${limit}** участников без этой роли`
+    : 'всех участников без этой роли';
+  const panel = createPanel(interaction.guild, interaction.guild.name, 'ПОДТВЕРЖДЕНИЕ ДЕЙСТВИЯ');
+  addText(panel, `### ⚠️ Массовая выдача роли\nБудет выдана роль ${role} для ${target}.`);
+  addSeparator(panel);
+  addRows(panel, [new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`bulk:confirm:${token}`)
+      .setLabel('Подтвердить')
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId(`bulk:cancel:${token}`)
+      .setLabel('Отмена')
+      .setStyle(ButtonStyle.Secondary),
+  )]);
+  addText(panel, '-# ПОДТВЕРЖДЕНИЕ ДЕЙСТВУЕТ 60 СЕКУНД');
+  return interaction.reply({
+    components: [panel],
+    flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
+  });
+}
+
+async function handleBulkConfirmation(interaction) {
+  const match = interaction.customId.match(/^bulk:(confirm|cancel):([\da-f-]+)$/i);
+  if (!match) return false;
+
+  const [, action, token] = match;
+  const pending = pendingBulkActions.get(token);
+  if (!pending || pending.guildId !== interaction.guildId || pending.userId !== interaction.user.id) {
+    return replyError(interaction, 'Это подтверждение устарело или принадлежит другому участнику.');
+  }
+  pendingBulkActions.delete(token);
+
+  if (action === 'cancel') {
+    return interaction.update({ content: 'Массовая выдача отменена.', embeds: [], components: [] });
+  }
+
+  const role = interaction.guild.roles.cache.get(pending.roleId);
+  if (!roleIsManageable(interaction.guild, role) || !botCanManageRoles(interaction.guild)) {
+    return replyError(interaction, 'Роль больше недоступна боту. Проверьте права и иерархию ролей.');
+  }
+  return addRoleToMembers(interaction, role, pending.limit);
+}
+
+async function handleVerify(interaction) {
+  const subcommand = interaction.options.getSubcommand();
+  const guildConfig = getGuildConfig(interaction.guildId);
+
+  if (subcommand === 'set-role') {
+    const role = interaction.options.getRole('role');
+    if (!roleIsManageable(interaction.guild, role)) {
+      return replyError(interaction, 'Бот не может управлять этой ролью. Поднимите его роль выше неё.');
+    }
+    guildConfig.verificationRoleId = role.id;
+    await saveConfig();
+    return interaction.reply({ content: `Роль подтверждения установлена: ${role}.`, ephemeral: true });
+  }
+
+  if (subcommand === 'auto') {
+    if (!guildConfig.verificationRoleId) {
+      return replyError(interaction, 'Сначала задайте роль командой `/verify set-role`.');
+    }
+    guildConfig.verifyNewMembers = interaction.options.getBoolean('enabled');
+    await saveConfig();
+    const state = guildConfig.verifyNewMembers ? 'включено' : 'выключено';
+    return interaction.reply({ content: `Автоподтверждение новых участников ${state}.`, ephemeral: true });
+  }
+
+  const role = interaction.guild.roles.cache.get(guildConfig.verificationRoleId);
+  if (!role || !roleIsManageable(interaction.guild, role)) {
+    return replyError(interaction, 'Роль подтверждения не настроена или недоступна. Используйте `/verify set-role`.');
+  }
+  if (!botCanManageRoles(interaction.guild)) {
+    return replyError(interaction, 'Боту нужно разрешение «Управлять ролями».');
+  }
+
+  if (subcommand === 'member') {
+    const user = interaction.options.getUser('user');
+    const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+    if (!member) return replyError(interaction, 'Участник не найден на этом сервере.');
+    if (!member.manageable) return replyError(interaction, 'Бот не может управлять этим участником из-за иерархии ролей.');
+    await member.roles.add(role, 'Member verified by server moderator');
+    return interaction.reply({ content: `Участник ${user} подтвержден ролью ${role}.`, ephemeral: true });
+  }
+
+  const count = subcommand === 'batch'
+    ? interaction.options.getInteger('count')
+    : Infinity;
+  await requestBulkConfirmation(interaction, role, count);
+}
+
+async function handleRole(interaction) {
+  const subcommand = interaction.options.getSubcommand();
+  const guildConfig = getGuildConfig(interaction.guildId);
+
+  if (subcommand === 'auto') {
+    const role = interaction.options.getRole('role');
+    if (!roleIsManageable(interaction.guild, role)) {
+      return replyError(interaction, 'Бот не может управлять этой ролью. Поднимите его роль выше неё.');
+    }
+    guildConfig.autoRoleId = role.id;
+    guildConfig.autoRoleEnabled = interaction.options.getBoolean('enabled');
+    await saveConfig();
+    const state = guildConfig.autoRoleEnabled ? 'включена' : 'выключена';
+    return interaction.reply({ content: `Автовыдача роли ${role} ${state}.`, ephemeral: true });
+  }
+
+  const role = interaction.options.getRole('role');
+  if (!roleIsManageable(interaction.guild, role)) {
+    return replyError(interaction, 'Бот не может управлять этой ролью. Поднимите его роль выше неё.');
+  }
+  if (!botCanManageRoles(interaction.guild)) {
+    return replyError(interaction, 'Боту нужно разрешение «Управлять ролями».');
+  }
+
+  if (subcommand === 'give') {
+    const user = interaction.options.getUser('user');
+    const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+    if (!member) return replyError(interaction, 'Участник не найден на этом сервере.');
+    if (!member.manageable) return replyError(interaction, 'Бот не может управлять этим участником из-за иерархии ролей.');
+    await member.roles.add(role, 'Role assigned by server moderator');
+    return interaction.reply({ content: `Роль ${role} выдана участнику ${user}.`, ephemeral: true });
+  }
+
+  await requestBulkConfirmation(interaction, role);
+}
+
+async function handleInteraction(interaction) {
+  if (!interaction.inGuild()) return;
+  if ((interaction.isChatInputCommand() && interaction.commandName === 'help')
+    || interaction.customId?.startsWith('help:')) {
+    try {
+      return await handleHelpInteraction(interaction);
+    } catch (error) {
+      console.error(`Help interaction ${interaction.customId ?? 'command'} failed:`, error);
+      return replyError(interaction, 'Не удалось открыть справку. Попробуйте ещё раз.');
+    }
+  }
+  if (!canManageRoles(interaction)) {
+    return replyError(interaction, 'Для этой команды нужно разрешение «Управлять ролями».');
+  }
+
+  try {
+    if (interaction.isButton() && interaction.customId.startsWith('bulk:')) {
+      return await handleBulkConfirmation(interaction);
+    }
+    if (interaction.isChatInputCommand() && interaction.commandName === 'settings') {
+      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation });
+    }
+    if (interaction.customId?.startsWith('settings:')) {
+      return await handleSettingsInteraction(interaction, { getGuildConfig, saveConfig, roleIsManageable, requestBulkConfirmation });
+    }
+    if (!interaction.isChatInputCommand()) return;
+    if (interaction.commandName === 'verify') await handleVerify(interaction);
+    if (interaction.commandName === 'role') await handleRole(interaction);
+  } catch (error) {
+    console.error(`Interaction ${interaction.commandName ?? interaction.customId} failed:`, error);
+    await replyError(interaction, 'Не удалось выполнить команду. Проверьте права бота и иерархию ролей.');
+  }
+}
+
+async function runServiceRoleSweep(client) {
+  if (serviceSweepInProgress) return;
+  serviceSweepInProgress = true;
+
+  try {
+    for (const guild of client.guilds.cache.values()) {
+      const milestones = (config[guild.id]?.serviceRoles ?? [])
+        .filter((milestone) => Number.isInteger(milestone.days) && milestone.days >= 1 && milestone.days <= 3650)
+        .map((milestone) => ({
+          ...milestone,
+          role: guild.roles.cache.get(milestone.roleId),
+        }))
+        .filter((milestone) => roleIsManageable(guild, milestone.role));
+      if (milestones.length === 0 || !botCanManageRoles(guild)) continue;
+
+      let batch = [];
+      const updateBatch = async () => {
+        await Promise.all(batch.map(async ({ member, role }) => {
+          try {
+            await member.roles.add(role, 'Member reached configured server tenure');
+          } catch (error) {
+            console.warn(`Could not assign tenure role ${role.id} to ${member.id}:`, error.message);
+          }
+        }));
+        batch = [];
+      };
+
+      for await (const member of listGuildMembers(guild)) {
+        if (member.user.bot || !member.manageable || !member.joinedAt) continue;
+        const tenureDays = Math.floor((Date.now() - member.joinedAt.getTime()) / 86_400_000);
+        for (const { role, days } of milestones) {
+          if (tenureDays < days || member.roles.cache.has(role.id)) continue;
+          batch.push({ member, role });
+          if (batch.length >= PARALLEL_ROLE_UPDATES) await updateBatch();
+        }
+      }
+      if (batch.length) await updateBatch();
+    }
+  } catch (error) {
+    console.error('Tenure role scan failed:', error);
+  } finally {
+    serviceSweepInProgress = false;
+  }
+}
+
+async function main() {
+  if (!process.env.DISCORD_TOKEN) {
+    throw new Error('Укажите DISCORD_TOKEN в файле .env');
+  }
+
+  await loadConfig();
+
+  const client = new Client({
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
+  });
+
+  client.once('ready', () => {
+    console.log(`Бот запущен: ${client.user.tag}`);
+    void runServiceRoleSweep(client);
+    const sweepTimer = setInterval(() => void runServiceRoleSweep(client), SERVICE_SCAN_INTERVAL);
+    sweepTimer.unref?.();
+  });
+
+  client.on('guildMemberAdd', async (member) => {
+    const guildConfig = config[member.guild.id];
+    if (!guildConfig) return;
+
+    const roleIds = new Set();
+    if (guildConfig.verifyNewMembers && guildConfig.verificationRoleId) {
+      roleIds.add(guildConfig.verificationRoleId);
+    }
+    if (guildConfig.autoRoleEnabled && guildConfig.autoRoleId) {
+      roleIds.add(guildConfig.autoRoleId);
+    }
+
+    for (const roleId of roleIds) {
+      const role = member.guild.roles.cache.get(roleId);
+      if (!roleIsManageable(member.guild, role) || !member.manageable) continue;
+      try {
+        await member.roles.add(role, 'Automatic role assignment for new member');
+      } catch (error) {
+        console.warn(`Could not assign automatic role ${roleId} to ${member.id}:`, error.message);
+      }
+    }
+  });
+
+  client.on('interactionCreate', (interaction) => {
+    void handleInteraction(interaction).catch((error) => {
+      console.error('Interaction handler failed:', error);
+    });
+  });
+
+  await client.login(process.env.DISCORD_TOKEN);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

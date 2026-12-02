@@ -1,0 +1,130 @@
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  MessageFlags,
+  StringSelectMenuBuilder,
+} = require('discord.js');
+const { addRows, addSeparator, addText, createPanel } = require('./ui');
+
+const PAGES = [
+  {
+    id: 'start',
+    label: 'Общее',
+    emoji: '📋',
+    title: 'ОСНОВНОЕ',
+    body: [
+      '`/help` — открыть эту справку.',
+      '`/settings` — открыть меню управления сервером. Доступно модераторам с правом Manage Roles.',
+    ].join('\n'),
+  },
+  {
+    id: 'verify',
+    label: 'Подтверждение',
+    emoji: '🛡️',
+    title: 'ПОДТВЕРЖДЕНИЕ',
+    body: [
+      '`/verify set-role` — выбрать роль подтверждённого участника.',
+      '`/verify member` — подтвердить выбранного участника.',
+      '`/verify batch` — выдать роль до 1 000 участникам без неё.',
+      '`/verify all` — выдать роль всем участникам без неё после подтверждения действия.',
+      '`/verify auto` — включить или выключить выдачу роли новым участникам.',
+      '',
+      '-# Подтверждение здесь означает выдачу роли. Встроенный Discord Screening проходит сам участник.',
+    ].join('\n'),
+  },
+  {
+    id: 'roles',
+    label: 'Роли',
+    emoji: '🎖️',
+    title: 'РОЛИ УЧАСТНИКОВ',
+    body: [
+      '`/role give` — выдать роль выбранному участнику.',
+      '`/role fill` — выдать роль всем, у кого её нет, после подтверждения.',
+      '`/role auto` — настроить роль для новых участников.',
+    ].join('\n'),
+  },
+  {
+    id: 'tenure',
+    label: 'Выслуга',
+    emoji: '⏳',
+    title: 'НАГРАДЫ ЗА ВЫСЛУГУ',
+    body: [
+      'Откройте `/settings` → **Выслуга**.',
+      'Добавьте срок в днях и выберите роль. Можно настроить несколько ступеней, например 30, 180 и 365 дней.',
+      'Бот проверяет срок с даты вступления при запуске и затем каждые 6 часов.',
+    ].join('\n'),
+  },
+  {
+    id: 'setup',
+    label: 'Настройка',
+    emoji: '⚙️',
+    title: 'ПАНЕЛЬ СЕРВЕРА',
+    body: [
+      'В `/settings` настройте подтверждение, роль новичкам и ступени выслуги.',
+      'Настройки видны только участникам с правом **Manage Roles**.',
+      'Для работы бот должен иметь **Manage Roles**, включённый Server Members Intent и располагаться выше выдаваемых ролей.',
+    ].join('\n'),
+  },
+];
+
+function pageView(guild, pageIndex) {
+  const index = Math.max(0, Math.min(pageIndex, PAGES.length - 1));
+  const page = PAGES[index];
+  const panel = createPanel(guild, guild.name, 'СПРАВОЧНИК КОМАНД');
+  addText(panel, `### ${page.emoji} ${page.title}\n\n${page.body}`);
+  addSeparator(panel);
+
+  const categorySelect = new StringSelectMenuBuilder()
+    .setCustomId('help:category')
+    .setPlaceholder('Перейти к разделу')
+    .addOptions(PAGES.map((entry, entryIndex) => ({
+      label: entry.label,
+      value: String(entryIndex),
+      emoji: { name: entry.emoji },
+      default: entryIndex === index,
+    })));
+  const previous = new ButtonBuilder()
+    .setCustomId(`help:page:${index - 1}`)
+    .setLabel('Назад')
+    .setEmoji({ name: '◀️' })
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(index === 0);
+  const next = new ButtonBuilder()
+    .setCustomId(`help:page:${index + 1}`)
+    .setLabel('Далее')
+    .setEmoji({ name: '▶️' })
+    .setStyle(ButtonStyle.Primary)
+    .setDisabled(index === PAGES.length - 1);
+
+  addRows(panel, [
+    new ActionRowBuilder().addComponents(categorySelect),
+    new ActionRowBuilder().addComponents(previous, next),
+  ]);
+  addText(panel, `-# РАЗДЕЛ ${index + 1} ИЗ ${PAGES.length}  •  SQUAD СМЕШАРИКИ`);
+  return { components: [panel] };
+}
+
+async function handleHelpInteraction(interaction) {
+  if (interaction.isChatInputCommand() && interaction.commandName === 'help') {
+    return interaction.reply({
+      ...pageView(interaction.guild, 0),
+      flags: MessageFlags.IsComponentsV2,
+    });
+  }
+
+  if (!interaction.customId?.startsWith('help:')) return false;
+
+  if (interaction.isStringSelectMenu() && interaction.customId === 'help:category') {
+    return interaction.update(pageView(interaction.guild, Number(interaction.values[0])));
+  }
+
+  if (interaction.isButton()) {
+    const match = interaction.customId.match(/^help:page:(-?\d+)$/);
+    if (match) return interaction.update(pageView(interaction.guild, Number(match[1])));
+  }
+
+  return true;
+}
+
+module.exports = { handleHelpInteraction };
