@@ -362,8 +362,15 @@ async function main() {
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
   });
 
-  client.once('ready', () => {
-    console.log(`Бот запущен: ${client.user.tag}`);
+  client.once('clientReady', () => {
+    const targetGuildId = process.env.GUILD_ID;
+    const targetGuild = targetGuildId ? client.guilds.cache.get(targetGuildId) : null;
+    console.log(`Бот запущен: ${client.user.tag} (PID ${process.pid}); серверов: ${client.guilds.cache.size}`);
+    if (targetGuild) {
+      console.log(`Бот состоит в целевом сервере: ${targetGuild.name} (${targetGuild.id}).`);
+    } else if (targetGuildId) {
+      console.warn(`Бот не состоит в сервере ${targetGuildId}. Пригласите bot-user на Squad Смешарики.`);
+    }
     void runServiceRoleSweep(client);
     const sweepTimer = setInterval(() => void runServiceRoleSweep(client), SERVICE_SCAN_INTERVAL);
     sweepTimer.unref?.();

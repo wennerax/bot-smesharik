@@ -5,6 +5,7 @@
   "description": "Discord bot for member verification and role management",
   "main": "src/index.js",
   "scripts": {
+    "prestart": "npm run deploy",
     "start": "node src/index.js",
     "deploy": "node src/deploy-commands.js"
   },
