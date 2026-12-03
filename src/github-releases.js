@@ -9,15 +9,27 @@ const USER_AGENT = 'Squad-Smeshariki-Discord-Bot';
 let channelCache;
 const activePolls = new Set();
 
-function releaseEmbed(release) {
-  const releaseName = (release.name || 'GitHub')
-    .replace(release.tag_name, '')
-    .trim() || 'GitHub';
+function repositoryDisplayName(repository) {
+  const name = String(repository ?? '').split('/')[1];
+  return name || 'GitHub';
+}
 
+function releaseTitle(release, repository) {
+  const tag = (release.tag_name ?? '').trim();
+  const rawName = (release.name ?? '').trim();
+  const withoutTag = (tag ? rawName.replace(tag, '') : rawName).trim();
+
+  if (!withoutTag || /^v?[\s.]*$/i.test(withoutTag)) {
+    return repositoryDisplayName(repository);
+  }
+  return withoutTag;
+}
+
+function releaseEmbed(release, repository) {
   return new EmbedBuilder()
     .setColor(0xf2a343)
     .setAuthor({ name: 'НОВЫЙ РЕЛИЗ' })
-    .setTitle(releaseName)
+    .setTitle(releaseTitle(release, repository))
     .setURL(release.html_url)
     .setDescription(`Версия **${release.tag_name}**`);
 }
@@ -121,10 +133,10 @@ async function fetchPublishedReleases(fetchImpl, repository) {
     .sort((left, right) => Date.parse(right.published_at) - Date.parse(left.published_at));
 }
 
-async function sendRelease(client, release, channelId) {
+async function sendRelease(client, release, channelId, repository) {
   const channel = await getReleaseChannel(client, channelId);
   await channel.send({
-    embeds: [releaseEmbed(release)],
+    embeds: [releaseEmbed(release, repository)],
     allowedMentions: { parse: [] },
   });
 }
@@ -167,7 +179,7 @@ async function checkForGithubReleases({
 
     let posted = 0;
     for (const release of newReleases) {
-      await sendRelease(client, release, channelId);
+      await sendRelease(client, release, channelId, repository);
       setReleaseCursor(config, guildId, repository, release);
       await saveConfig();
       posted += 1;
@@ -198,7 +210,7 @@ async function postLatestGithubRelease({
     const [latest] = await fetchPublishedReleases(fetchImpl, repository);
     if (!latest) return { posted: false, reason: 'no published releases found' };
 
-    await sendRelease(client, latest, channelId);
+    await sendRelease(client, latest, channelId, repository);
     setReleaseCursor(config, guildId, repository, latest);
     await saveConfig();
     console.info(`[github-releases] Manually posted ${repository} ${latest.tag_name} to ${channelId}`);
