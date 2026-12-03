@@ -13,23 +13,26 @@ const {
   TextInputStyle,
   UserSelectMenuBuilder,
 } = require('discord.js');
-const { addRows, addSeparator, addText, createPanel } = require('./ui');
-const {
-  approximateDays,
-  formatTenure,
-  MAX_TENURE,
-  normalizeMilestone,
-} = require('./tenure');
 const {
   DEFAULT_RELEASES_URL,
   DEFAULT_REPOSITORY,
+  MAX_TRACKED_REPOSITORIES,
+  ensureGithubReleaseSources,
+  getSelectedGithubReleaseSource,
   parseGitHubReleasesUrl,
 } = require('./github-releases');
+const {
+  MAX_TENURE,
+  approximateDays,
+  formatTenure,
+  normalizeMilestone,
+} = require('./tenure');
+const { addRows, addSeparator, addText, createPanel } = require('./ui');
 
 const MAX_SERVICE_MILESTONES = 25;
 
 function roleLabel(guild, roleId) {
-  const role = roleId && guild.roles.cache.get(roleId);
+  const role = roleId ? guild.roles.cache.get(roleId) : null;
   return role ? `${role}` : 'Не выбрана';
 }
 
@@ -68,13 +71,79 @@ function homeRow() {
   );
 }
 
+function githubSourceDescription(source) {
+  if (!source.channelId) return 'Канал не выбран';
+  return `Канал настроен, авто ${source.autoEnabled === false ? 'выключена' : 'включена'}`;
+}
+
+function githubView(guild, settings) {
+  const sources = ensureGithubReleaseSources(settings);
+  const selected = getSelectedGithubReleaseSource(settings);
+  settings.githubReleaseSelectedRepository ??= selected.repository;
+
+  const index = sources.indexOf(selected);
+  const repository = selected.repository;
+  const channelId = selected.channelId;
+  const autoEnabled = Boolean(channelId) && selected.autoEnabled !== false;
+  const releasesUrl = repository === DEFAULT_REPOSITORY
+    ? DEFAULT_RELEASES_URL
+    : `https://github.com/${repository}/releases`;
+
+  const sourceMenu = new StringSelectMenuBuilder()
+    .setCustomId('settings:github-source-select')
+    .setPlaceholder('Выбрать репозиторий')
+    .addOptions(sources.slice(0, MAX_TRACKED_REPOSITORIES).map((source) => ({
+      label: source.repository,
+      description: githubSourceDescription(source),
+      value: source.repository,
+      default: source.repository === repository,
+    })));
+
+  return makePanel(
+    guild,
+    'РЕЛИЗЫ GITHUB',
+    `**Источник ${index + 1} из ${sources.length}**
+${repository}
+${releasesUrl}
+
+**Канал публикации**
+${channelId ? `<#${channelId}>` : 'Не выбран — выберите ниже'}
+**Автопубликация**
+${autoEnabled ? 'ВКЛЮЧЕНА' : 'ВЫКЛЮЧЕНА'}`,
+    [
+      new ActionRowBuilder().addComponents(sourceMenu),
+      new ActionRowBuilder().addComponents(
+        button('settings:github-source-edit', 'Изменить Releases URL'),
+        button('settings:github-source-add', '+ Добавить', ButtonStyle.Success, sources.length >= MAX_TRACKED_REPOSITORIES),
+        button('settings:github-source-remove', 'Удалить', ButtonStyle.Danger, sources.length <= 1),
+      ),
+      new ActionRowBuilder().addComponents(
+        new ChannelSelectMenuBuilder()
+          .setCustomId('settings:github-channel')
+          .setPlaceholder('Выбрать канал для постов')
+          .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+          .setMinValues(1)
+          .setMaxValues(1),
+      ),
+      new ActionRowBuilder().addComponents(
+        button('settings:github-latest', 'Отправить последний релиз', ButtonStyle.Primary, !channelId),
+        button('settings:github-auto-toggle', autoEnabled ? 'Выключить авто' : 'Включить авто', autoEnabled ? ButtonStyle.Danger : ButtonStyle.Success, !channelId),
+        button('settings:home', '⌂ Главная'),
+      ),
+    ],
+  );
+}
+
 function viewFor(section, guild, settings) {
   if (section === 'verify') {
     const enabled = Boolean(settings.verifyNewMembers);
     return makePanel(
       guild,
       'ПОДТВЕРЖДЕНИЕ УЧАСТНИКОВ',
-      `**Новые участники**\nАвтоматическое разрешение: ${enabled ? '**ВКЛЮЧЕНО**' : 'выключено'}\n\nПри подтверждении бот включает исключение из требований проверки Discord, не выдавая роль.`,
+      `**Новые участники**
+Автоматическое разрешение: ${enabled ? '**ВКЛЮЧЕНО**' : 'выключено'}
+
+При подтверждении бот включает исключение из требований проверки Discord, не выдавая роль.`,
       [
         new ActionRowBuilder().addComponents(
           new UserSelectMenuBuilder()
@@ -97,7 +166,11 @@ function viewFor(section, guild, settings) {
     return makePanel(
       guild,
       'АВТОВЫДАЧА РОЛИ',
-      `**Роль для новых участников**\n${roleLabel(guild, settings.autoRoleId)}\n\n**Статус**\n${enabled ? '**АВТОВЫДАЧА ВКЛЮЧЕНА**' : 'Выключена'}`,
+      `**Роль для новых участников**
+${roleLabel(guild, settings.autoRoleId)}
+
+**Статус**
+${enabled ? '**АВТОВЫДАЧА ВКЛЮЧЕНА**' : 'Выключена'}`,
       [
         roleSelect('settings:auto-role', 'Выбрать роль для новых участников'),
         new ActionRowBuilder().addComponents(
@@ -124,12 +197,16 @@ function viewFor(section, guild, settings) {
       .sort((left, right) => approximateDays(left) - approximateDays(right));
     const autoEnabled = settings.serviceRolesEnabled !== false;
     const description = milestones.length
-      ? `${milestones.map((milestone) => `**${formatTenure(milestone)}** — ${roleLabel(guild, milestone.roleId)}`).join('\n')}\n\n**Автовыдача за выслугу:** ${autoEnabled ? 'ВКЛЮЧЕНА' : 'ВЫКЛЮЧЕНА'}`
+      ? `${milestones.map((milestone) => `**${formatTenure(milestone)}** — ${roleLabel(guild, milestone.roleId)}`).join('\n')}
+
+**Автовыдача за выслугу:** ${autoEnabled ? 'ВКЛЮЧЕНА' : 'ВЫКЛЮЧЕНА'}`
       : 'Пока нет настроенных сроков.';
     return makePanel(
       guild,
       'РОЛИ ЗА ВЫСЛУГУ',
-      `${description}\n\n-# Срок считается со дня вступления. Проверка выполняется каждые 6 часов.`,
+      `${description}
+
+-# Срок считается со дня вступления. Проверка выполняется каждые 6 часов.`,
       [
         new ActionRowBuilder().addComponents(
           button('settings:service-add', '+ Добавить срок', ButtonStyle.Primary, milestones.length >= MAX_SERVICE_MILESTONES),
@@ -143,42 +220,19 @@ function viewFor(section, guild, settings) {
   }
 
   if (section === 'github') {
-    const channelId = settings.githubReleaseChannelId || null;
-    const autoEnabled = Boolean(channelId) && settings.githubReleaseAutoEnabled !== false;
-    const repository = settings.githubRepository || DEFAULT_REPOSITORY;
-    const releasesUrl = repository === DEFAULT_REPOSITORY
-      ? DEFAULT_RELEASES_URL
-      : `https://github.com/${repository}/releases`;
-    return makePanel(
-      guild,
-      'РЕЛИЗЫ GITHUB',
-      `**Репозиторий**\n${repository}\n**Канал**\n${channelId ? `<#${channelId}>` : 'Не выбран — выберите канал ниже'}\n**Автопубликация**\n${autoEnabled ? 'ВКЛЮЧЕНА' : 'ВЫКЛЮЧЕНА'}\n\n${releasesUrl}`,
-      [
-        new ActionRowBuilder().addComponents(
-          button('settings:github-repository', 'Изменить Releases URL'),
-        ),
-        new ActionRowBuilder().addComponents(
-          new ChannelSelectMenuBuilder()
-            .setCustomId('settings:github-channel')
-            .setPlaceholder('Выбрать канал для постов')
-            .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-            .setMinValues(1)
-            .setMaxValues(1),
-        ),
-        new ActionRowBuilder().addComponents(
-          button('settings:github-latest', 'Отправить последний релиз', ButtonStyle.Primary, !channelId),
-          button('settings:github-auto-toggle', autoEnabled ? 'Выключить авто' : 'Включить авто', autoEnabled ? ButtonStyle.Danger : ButtonStyle.Success, !channelId),
-          button('settings:home', '⌂ Главная'),
-        ),
-      ],
-    );
+    return githubView(guild, settings);
   }
 
   const serviceCount = (settings.serviceRoles ?? []).length;
   return makePanel(
     guild,
     'ЦЕНТР УПРАВЛЕНИЯ',
-    `**Squad Смешарики**\nУправление подтверждением доступа, ролями и наградами за выслугу.\n\n🛡️ Авторазрешение новичкам: ${settings.verifyNewMembers ? 'включено' : 'выключено'}\n🎖️ Роль новичкам: ${roleLabel(guild, settings.autoRoleId)}\n⏳ Ступеней выслуги: **${serviceCount}**`,
+    `**Squad Смешарики**
+Управление подтверждением доступа, ролями и наградами за выслугу.
+
+🛡️ Авторазрешение новичкам: ${settings.verifyNewMembers ? 'включено' : 'выключено'}
+🎖️ Роль новичкам: ${roleLabel(guild, settings.autoRoleId)}
+⏳ Ступеней выслуги: **${serviceCount}**`,
     [new ActionRowBuilder().addComponents(
       button('settings:open:verify', 'Подтверждение'),
       button('settings:open:roles', 'Автовыдача роли'),
@@ -212,63 +266,85 @@ async function handleSettingsInteraction(interaction, context) {
     if (customId === 'settings:open:service') return showSettings(interaction, 'service', context);
     if (customId === 'settings:open:github') return showSettings(interaction, 'github', context);
 
-    if (customId === 'settings:github-repository') {
-      const repository = settings.githubRepository || DEFAULT_REPOSITORY;
+    if (customId === 'settings:github-source-add' || customId === 'settings:github-source-edit') {
+      const editing = customId === 'settings:github-source-edit';
+      const selected = editing ? getSelectedGithubReleaseSource(settings) : null;
+      const sources = ensureGithubReleaseSources(settings);
+      if (!editing && sources.length >= MAX_TRACKED_REPOSITORIES) {
+        return interaction.reply({ content: `Можно добавить не более ${MAX_TRACKED_REPOSITORIES} репозиториев на сервер.`, flags: MessageFlags.Ephemeral });
+      }
+
+      const repositoryInput = new TextInputBuilder()
+        .setCustomId('repository-url')
+        .setStyle(TextInputStyle.Short)
+        .setMaxLength(200)
+        .setPlaceholder('https://github.com/owner/repo/releases')
+        .setRequired(true);
+      if (selected) repositoryInput.setValue(`https://github.com/${selected.repository}/releases`);
+
       const modal = new ModalBuilder()
-        .setCustomId('settings:github-repository-modal')
-        .setTitle('Репозиторий для отслеживания')
+        .setCustomId(editing ? 'settings:github-source-edit-modal' : 'settings:github-source-add-modal')
+        .setTitle(editing ? 'Изменить Releases URL' : 'Добавить репозиторий')
         .addLabelComponents(
           new LabelBuilder()
             .setLabel('Ссылка на страницу Releases')
             .setDescription('Вставьте https://github.com/владелец/репозиторий/releases')
-            .setTextInputComponent(
-              new TextInputBuilder()
-                .setCustomId('repository-url')
-                .setStyle(TextInputStyle.Short)
-                .setMaxLength(200)
-                .setValue(repository === DEFAULT_REPOSITORY ? DEFAULT_RELEASES_URL : `https://github.com/${repository}/releases`)
-                .setRequired(true),
-            ),
+            .setTextInputComponent(repositoryInput),
         );
       return interaction.showModal(modal);
     }
 
-    if (customId === 'settings:github-auto-toggle') {
-      if (!settings.githubReleaseChannelId) {
-        return interaction.reply({ content: 'Сначала выберите канал для публикации релизов.', flags: MessageFlags.Ephemeral });
+    if (customId === 'settings:github-source-remove') {
+      const sources = ensureGithubReleaseSources(settings);
+      if (sources.length <= 1) {
+        return interaction.reply({ content: 'Нельзя удалить последний источник. Добавьте другой репозиторий сначала.', flags: MessageFlags.Ephemeral });
       }
-      settings.githubReleaseAutoEnabled = settings.githubReleaseAutoEnabled === false;
+      const selected = getSelectedGithubReleaseSource(settings);
+      settings.githubReleaseSources = sources.filter((source) => source.repository !== selected.repository);
+      if (settings.githubReleaseCursors) delete settings.githubReleaseCursors[selected.repository];
+      settings.githubReleaseSelectedRepository = settings.githubReleaseSources[0].repository;
+      await context.saveConfig();
+      return showSettings(interaction, 'github', context);
+    }
+
+    if (customId === 'settings:github-auto-toggle') {
+      const source = getSelectedGithubReleaseSource(settings);
+      if (!source.channelId) {
+        return interaction.reply({ content: 'Сначала выберите канал для этого репозитория.', flags: MessageFlags.Ephemeral });
+      }
+      source.autoEnabled = source.autoEnabled === false;
       await context.saveConfig();
       await showSettings(interaction, 'github', context);
-      if (settings.githubReleaseAutoEnabled) {
-        const releaseSettings = context.getGithubReleaseSettings(context.config, interaction.guildId);
+      if (source.autoEnabled) {
         void context.checkForGithubReleases({
           client: interaction.client,
           config: context.config,
           saveConfig: context.saveConfig,
           guildId: interaction.guildId,
-          ...releaseSettings,
+          repository: source.repository,
+          channelId: source.channelId,
         })
-          .catch((error) => console.error('[github-releases] Poll failed:', error.message));
+          .catch((error) => console.error(`[github-releases] Poll failed for ${source.repository}:`, error.message));
       }
       return;
     }
 
     if (customId === 'settings:github-latest') {
-      if (!settings.githubReleaseChannelId) {
-        return interaction.reply({ content: 'Сначала выберите канал для публикации релизов.', flags: MessageFlags.Ephemeral });
+      const source = getSelectedGithubReleaseSource(settings);
+      if (!source.channelId) {
+        return interaction.reply({ content: 'Сначала выберите канал для этого репозитория.', flags: MessageFlags.Ephemeral });
       }
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      const releaseSettings = context.getGithubReleaseSettings(context.config, interaction.guildId);
       const result = await context.postLatestGithubRelease({
         client: interaction.client,
         config: context.config,
         saveConfig: context.saveConfig,
         guildId: interaction.guildId,
-        ...releaseSettings,
+        repository: source.repository,
+        channelId: source.channelId,
       });
       if (result.posted) {
-        return interaction.editReply(`Последний релиз **${result.release.tag_name}** отправлен в <#${releaseSettings.channelId}>.`);
+        return interaction.editReply(`Последний релиз **${result.release.tag_name}** отправлен в <#${source.channelId}>.`);
       }
       if (result.skipped) return interaction.editReply('Проверка релизов уже выполняется. Попробуйте ещё раз через минуту.');
       return interaction.editReply('Не удалось найти опубликованный релиз для отправки.');
@@ -327,13 +403,13 @@ async function handleSettingsInteraction(interaction, context) {
             .setLabel('Количество')
             .setDescription('Укажите длительность выслуги')
             .setTextInputComponent(
-          new TextInputBuilder()
-            .setCustomId('amount')
-            .setStyle(TextInputStyle.Short)
-            .setMinLength(1)
-            .setMaxLength(5)
-            .setPlaceholder('1')
-            .setRequired(true),
+              new TextInputBuilder()
+                .setCustomId('amount')
+                .setStyle(TextInputStyle.Short)
+                .setMinLength(1)
+                .setMaxLength(5)
+                .setPlaceholder('1')
+                .setRequired(true),
             ),
           new LabelBuilder()
             .setLabel('Единица времени')
@@ -413,7 +489,7 @@ async function handleSettingsInteraction(interaction, context) {
       else if (settings.serviceRoles.length < MAX_SERVICE_MILESTONES) {
         settings.serviceRoles.push({ roleId: role.id, amount, unit });
       } else {
-        return interaction.reply({ content: 'Достигнут лимит в 25 ступеней выслуги.', flags: MessageFlags.Ephemeral });
+        return interaction.reply({ content: `Достигнут лимит в ${MAX_SERVICE_MILESTONES} ступеней выслуги.`, flags: MessageFlags.Ephemeral });
       }
       await context.saveConfig();
       return interaction.update(viewFor('service', interaction.guild, settings));
@@ -427,8 +503,18 @@ async function handleSettingsInteraction(interaction, context) {
     return interaction.update(viewFor('service', interaction.guild, settings));
   }
 
+  if (interaction.isStringSelectMenu() && customId === 'settings:github-source-select') {
+    const sources = ensureGithubReleaseSources(settings);
+    const selected = sources.find((source) => source.repository === interaction.values[0]);
+    if (!selected) return interaction.reply({ content: 'Источник не найден. Обновите меню.', flags: MessageFlags.Ephemeral });
+    settings.githubReleaseSelectedRepository = selected.repository;
+    await context.saveConfig();
+    return showSettings(interaction, 'github', context);
+  }
+
   if (interaction.isChannelSelectMenu() && customId === 'settings:github-channel') {
-    settings.githubReleaseChannelId = interaction.values[0];
+    const source = getSelectedGithubReleaseSource(settings);
+    source.channelId = interaction.values[0];
     await context.saveConfig();
     return showSettings(interaction, 'github', context);
   }
@@ -480,7 +566,8 @@ async function handleSettingsInteraction(interaction, context) {
     });
   }
 
-  if (interaction.isModalSubmit() && customId === 'settings:github-repository-modal') {
+  if (interaction.isModalSubmit() && (customId === 'settings:github-source-add-modal' || customId === 'settings:github-source-edit-modal')) {
+    const editing = customId === 'settings:github-source-edit-modal';
     const repository = parseGitHubReleasesUrl(interaction.fields.getTextInputValue('repository-url'));
     if (!repository) {
       return interaction.reply({
@@ -488,15 +575,36 @@ async function handleSettingsInteraction(interaction, context) {
         flags: MessageFlags.Ephemeral,
       });
     }
-    settings.githubRepository = repository;
+
+    const sources = ensureGithubReleaseSources(settings);
+    const existing = sources.find((source) => source.repository === repository);
+    if (editing) {
+      const selected = getSelectedGithubReleaseSource(settings);
+      if (existing && existing !== selected) {
+        return interaction.reply({ content: 'Этот репозиторий уже добавлен. Выберите его в списке источников.', flags: MessageFlags.Ephemeral });
+      }
+      const previousRepository = selected.repository;
+      selected.repository = repository;
+      settings.githubReleaseSelectedRepository = repository;
+      if (previousRepository !== repository && settings.githubReleaseCursors?.[previousRepository]) {
+        settings.githubReleaseCursors[repository] = settings.githubReleaseCursors[previousRepository];
+        delete settings.githubReleaseCursors[previousRepository];
+      }
+    } else if (existing) {
+      settings.githubReleaseSelectedRepository = existing.repository;
+    } else {
+      if (sources.length >= MAX_TRACKED_REPOSITORIES) {
+        return interaction.reply({ content: `Можно добавить не более ${MAX_TRACKED_REPOSITORIES} репозиториев на сервер.`, flags: MessageFlags.Ephemeral });
+      }
+      sources.push({ repository, channelId: null, autoEnabled: true });
+      settings.githubReleaseSelectedRepository = repository;
+    }
+
     await context.saveConfig();
-    return interaction.reply({
-      content: `Теперь отслеживается https://github.com/${repository}/releases. Автоотслеживание начнётся с текущей последней версии.`,
-      flags: MessageFlags.Ephemeral,
-    });
+    return interaction.update(viewFor('github', interaction.guild, settings));
   }
 
   return true;
 }
 
-module.exports = { handleSettingsInteraction };
+module.exports = { handleSettingsInteraction, viewFor };

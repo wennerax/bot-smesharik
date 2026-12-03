@@ -87,12 +87,12 @@ const helpCommand = new SlashCommandBuilder()
 
 const releasesCommand = new SlashCommandBuilder()
   .setName('releases')
-  .setDescription('Проверить и настроить уведомления о релизах mimic')
+  .setDescription('Проверить и настроить уведомления о релизах репозиториев')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
   .addSubcommand((subcommand) =>
     subcommand
       .setName('latest')
-      .setDescription('Опубликовать последний релиз в канал обновлений'),
+      .setDescription('Опубликовать последний релиз выбранного источника'),
   )
   .addSubcommand((subcommand) =>
     subcommand

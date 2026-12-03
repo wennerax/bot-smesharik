@@ -20,7 +20,7 @@ const { registerGuildCommands } = require('./register-commands');
 const { hasReachedTenure, normalizeMilestone } = require('./tenure');
 const {
   checkForGithubReleases,
-  getGithubReleaseSettings,
+  getSelectedGithubReleaseSource,
   postLatestGithubRelease,
   startGithubReleaseWatcher,
 } = require('./github-releases');
@@ -371,35 +371,36 @@ async function handleRole(interaction) {
 async function handleReleases(interaction) {
   const subcommand = interaction.options.getSubcommand();
   const guildConfig = getGuildConfig(interaction.guildId);
-  const releaseSettings = getGithubReleaseSettings(config, interaction.guildId);
+  const source = getSelectedGithubReleaseSource(guildConfig);
 
   if (subcommand === 'auto') {
     const enabled = interaction.options.getBoolean('enabled');
-    if (enabled && !releaseSettings.channelId) {
-      return replyError(interaction, 'Сначала выберите канал в `/settings` → `Релизы GitHub`.');
+    if (enabled && !source.channelId) {
+      return replyError(interaction, 'Сначала выберите канал для текущего источника в `/settings` → `Релизы GitHub`.');
     }
-    guildConfig.githubReleaseAutoEnabled = enabled;
+    source.autoEnabled = enabled;
     await saveConfig();
-    const state = guildConfig.githubReleaseAutoEnabled ? 'включены' : 'выключены';
+    const state = source.autoEnabled ? 'включены' : 'выключены';
     await interaction.reply({
-      content: `Автоматические уведомления о релизах ${state}.${releaseSettings.channelId ? ` Канал: <#${releaseSettings.channelId}>.` : ''} Репозиторий: ${releaseSettings.repository}.`,
+      content: `Автоматические уведомления для ${source.repository} ${state}.${source.channelId ? ` Канал: <#${source.channelId}>.` : ''}`,
       flags: MessageFlags.Ephemeral,
     });
-    if (guildConfig.githubReleaseAutoEnabled) {
+    if (source.autoEnabled) {
       void checkForGithubReleases({
         client: interaction.client,
         config,
         saveConfig,
         guildId: interaction.guildId,
-        ...releaseSettings,
+        repository: source.repository,
+        channelId: source.channelId,
       })
-        .catch((error) => console.error('[github-releases] Poll failed:', error.message));
+        .catch((error) => console.error(`[github-releases] Poll failed for ${source.repository}:`, error.message));
     }
     return;
   }
 
-  if (!releaseSettings.channelId) {
-    return replyError(interaction, 'Сначала выберите канал в `/settings` → `Релизы GitHub`.');
+  if (!source.channelId) {
+    return replyError(interaction, 'Сначала выберите канал для текущего источника в `/settings` → `Релизы GitHub`.');
   }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const result = await postLatestGithubRelease({
@@ -407,10 +408,11 @@ async function handleReleases(interaction) {
     config,
     saveConfig,
     guildId: interaction.guildId,
-    ...releaseSettings,
+    repository: source.repository,
+    channelId: source.channelId,
   });
   if (result.posted) {
-    return interaction.editReply(`Последний релиз **${result.release.tag_name}** отправлен в <#${releaseSettings.channelId}>.`);
+    return interaction.editReply(`Последний релиз **${result.release.tag_name}** из ${source.repository} отправлен в <#${source.channelId}>.`);
   }
   if (result.skipped) return interaction.editReply('Проверка релизов уже выполняется. Попробуйте ещё раз через минуту.');
   return interaction.editReply('Не удалось найти опубликованный релиз для отправки.');
@@ -446,7 +448,6 @@ async function handleInteraction(interaction) {
         runServiceRoleSweep,
         config,
         checkForGithubReleases,
-        getGithubReleaseSettings,
         postLatestGithubRelease,
       });
     }
@@ -461,7 +462,6 @@ async function handleInteraction(interaction) {
         runServiceRoleSweep,
         config,
         checkForGithubReleases,
-        getGithubReleaseSettings,
         postLatestGithubRelease,
       });
     }

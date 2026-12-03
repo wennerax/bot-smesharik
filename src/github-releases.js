@@ -3,10 +3,11 @@ const { EmbedBuilder } = require('discord.js');
 const DEFAULT_REPOSITORY = 'Timon2306/mimic-discord';
 const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_REPOSITORY}/releases`;
 const POLL_INTERVAL = 10 * 60 * 1000;
+const MAX_TRACKED_REPOSITORIES = 20;
 const USER_AGENT = 'Squad-Smeshariki-Discord-Bot';
 
 let channelCache;
-let pollInProgress = false;
+const activePolls = new Set();
 
 function releaseEmbed(release) {
   const releaseName = (release.name || 'GitHub')
@@ -38,11 +39,31 @@ function parseGitHubReleasesUrl(value) {
   return `${owner}/${repository.replace(/\.git$/i, '')}`;
 }
 
+function ensureGithubReleaseSources(guildConfig) {
+  if (!Array.isArray(guildConfig.githubReleaseSources) || guildConfig.githubReleaseSources.length === 0) {
+    guildConfig.githubReleaseSources = [{
+      repository: guildConfig.githubRepository || DEFAULT_REPOSITORY,
+      channelId: guildConfig.githubReleaseChannelId || null,
+      autoEnabled: guildConfig.githubReleaseAutoEnabled !== false,
+    }];
+  }
+  return guildConfig.githubReleaseSources;
+}
+
+function getSelectedGithubReleaseSource(guildConfig) {
+  const sources = ensureGithubReleaseSources(guildConfig);
+  return sources.find((source) => source.repository === guildConfig.githubReleaseSelectedRepository)
+    || sources[0]
+    || null;
+}
+
 function getGithubReleaseSettings(config, guildId) {
-  const guildConfig = config[guildId] ?? {};
+  const guildConfig = config[guildId] ?? (config[guildId] = {});
+  const source = getSelectedGithubReleaseSource(guildConfig);
   return {
-    repository: guildConfig.githubRepository || DEFAULT_REPOSITORY,
-    channelId: guildConfig.githubReleaseChannelId || null,
+    repository: source?.repository || DEFAULT_REPOSITORY,
+    channelId: source?.channelId || null,
+    autoEnabled: source?.autoEnabled !== false,
   };
 }
 
@@ -118,8 +139,9 @@ async function checkForGithubReleases({
   channelId = getGithubReleaseSettings(config, guildId).channelId,
 }) {
   if (!channelId) return { skipped: 'release channel is not configured' };
-  if (pollInProgress) return { skipped: 'poll already running' };
-  pollInProgress = true;
+  const pollKey = `${guildId}:${repository}`;
+  if (activePolls.has(pollKey)) return { skipped: 'poll already running' };
+  activePolls.add(pollKey);
 
   try {
     const releases = await fetchPublishedReleases(fetchImpl, repository);
@@ -154,7 +176,7 @@ async function checkForGithubReleases({
 
     return { baseline: false, posted };
   } finally {
-    pollInProgress = false;
+    activePolls.delete(pollKey);
   }
 }
 
@@ -168,8 +190,9 @@ async function postLatestGithubRelease({
   channelId = getGithubReleaseSettings(config, guildId).channelId,
 }) {
   if (!channelId) return { posted: false, reason: 'release channel is not configured' };
-  if (pollInProgress) return { skipped: 'release check already running' };
-  pollInProgress = true;
+  const pollKey = `${guildId}:${repository}`;
+  if (activePolls.has(pollKey)) return { skipped: 'release check already running' };
+  activePolls.add(pollKey);
 
   try {
     const [latest] = await fetchPublishedReleases(fetchImpl, repository);
@@ -181,19 +204,26 @@ async function postLatestGithubRelease({
     console.info(`[github-releases] Manually posted ${repository} ${latest.tag_name} to ${channelId}`);
     return { posted: true, release: latest };
   } finally {
-    pollInProgress = false;
+    activePolls.delete(pollKey);
   }
 }
 
 function startGithubReleaseWatcher(client, config, saveConfig, guildId = process.env.GUILD_ID) {
   const poll = () => {
     const guildConfig = config[guildId] ?? {};
-    if (guildConfig.githubReleaseAutoEnabled === false) return;
-    const { repository, channelId } = getGithubReleaseSettings(config, guildId);
-    if (!channelId) return;
-    void checkForGithubReleases({ client, config, saveConfig, guildId, repository, channelId }).catch((error) => {
-      console.error('[github-releases] Poll failed:', error.message);
-    });
+    for (const source of ensureGithubReleaseSources(guildConfig)) {
+      if (source.autoEnabled === false || !source.channelId) continue;
+      void checkForGithubReleases({
+        client,
+        config,
+        saveConfig,
+        guildId,
+        repository: source.repository,
+        channelId: source.channelId,
+      }).catch((error) => {
+        console.error(`[github-releases] Poll failed for ${source.repository}:`, error.message);
+      });
+    }
   };
 
   poll();
@@ -205,9 +235,12 @@ function startGithubReleaseWatcher(client, config, saveConfig, guildId = process
 module.exports = {
   DEFAULT_RELEASES_URL,
   DEFAULT_REPOSITORY,
+  MAX_TRACKED_REPOSITORIES,
   POLL_INTERVAL,
   checkForGithubReleases,
+  ensureGithubReleaseSources,
   getGithubReleaseSettings,
+  getSelectedGithubReleaseSource,
   parseGitHubReleasesUrl,
   postLatestGithubRelease,
   startGithubReleaseWatcher,
