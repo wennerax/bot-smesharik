@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { EdgeTTS } = require('node-edge-tts');
+const { spawn } = require('node:child_process');
 const {
   joinVoiceChannel,
   createAudioPlayer,
@@ -13,17 +13,34 @@ const {
 
 const connections = new Map();
 
-async function ttsToFile(text) {
-  const tts = new EdgeTTS({ voice: 'ru-RU-SvetlanaNeural', lang: 'ru-RU' });
-  const tmp = path.join(os.tmpdir(), `tts-${Date.now()}.mp3`);
-  await tts.ttsPromise(text, tmp);
-  return tmp;
+function piperPaths() {
+  return {
+    bin: process.env.PIPER_BINARY || 'piper',
+    model: process.env.PIPER_MODEL || path.join(process.cwd(), 'models', 'mari-russian-ru-medium.onnx'),
+  };
+}
+
+function synthesize(text) {
+  return new Promise((resolve, reject) => {
+    const { bin, model } = piperPaths();
+    const out = path.join(os.tmpdir(), `tts-${Date.now()}.wav`);
+    const proc = spawn(bin, ['--model', model, '--output_file', out], { stdio: ['pipe', 'ignore', 'pipe'] });
+    let err = '';
+    proc.stderr.on('data', (d) => (err += d));
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      if (code !== 0) return reject(new Error(`piper exited ${code}: ${err}`));
+      resolve(out);
+    });
+    proc.stdin.write(text);
+    proc.stdin.end();
+  });
 }
 
 async function speak(guildId, text) {
   const conn = connections.get(guildId);
   if (!conn) return;
-  const file = await ttsToFile(text);
+  const file = await synthesize(text);
   const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
   const resource = createAudioResource(file);
   conn.subscribe(player);
