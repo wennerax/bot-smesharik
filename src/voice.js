@@ -13,6 +13,21 @@ const {
 
 const connections = new Map();
 
+const https = require('node:https');
+const { execSync } = require('node:child_process');
+
+function ensurePiper() {
+  const { bin } = piperPaths();
+  if (fs.existsSync(bin)) return bin;
+  const dir = path.dirname(path.dirname(bin));
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  const tarPath = path.join(os.tmpdir(), 'piper.tar.gz');
+  // download
+  execSync(`curl -fsSL -o ${tarPath} https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz`, { stdio: 'inherit' });
+  execSync(`tar -xzf ${tarPath} -C ${dir}`, { stdio: 'inherit' });
+  try { fs.chmodSync(bin, 0o755); } catch {}
+  return bin;
+}
 function piperPaths() {
   return {
     bin: process.env.PIPER_BINARY || '/app/piper/piper/piper',
@@ -23,6 +38,7 @@ function piperPaths() {
 function synthesize(text) {
   return new Promise((resolve, reject) => {
     const { bin, model } = piperPaths();
+    ensurePiper();
     try { fs.chmodSync(bin, 0o755); } catch {}
     const out = path.join(os.tmpdir(), `tts-${Date.now()}.wav`);
     const proc = spawn(bin, ['--model', model, '--output_file', out], { stdio: ['pipe', 'ignore', 'pipe'] });
