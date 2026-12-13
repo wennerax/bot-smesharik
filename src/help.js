@@ -79,9 +79,18 @@ const PAGES = [
       'Для работы бот должен иметь **Manage Roles**, включённый Server Members Intent и располагаться выше выдаваемых ролей.',
     ].join('\n'),
   },
-];
-
-function pageView(guild, pageIndex) {
+  {
+    id: 'voice',
+    label: 'Голос',
+    emoji: '🔊',
+    title: 'ГОЛОСОВОЕ ЧТЕНИЕ',
+    body: [
+      '`/voice join` — подключить бота к вашему голосовому каналу.',
+      '`/voice leave` — отключить бота.',
+      'Бот читает текстовые сообщения участников, находящихся в его голосовом канале.',
+    ].join('\\n'),
+  },
+];function pageView(guild, pageIndex) {
   const index = Math.max(0, Math.min(pageIndex, PAGES.length - 1));
   const page = PAGES[index];
   const panel = createPanel(guild, guild.name, 'СПРАВОЧНИК КОМАНД');
