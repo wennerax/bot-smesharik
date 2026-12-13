@@ -23,6 +23,7 @@ function piperPaths() {
 function synthesize(text) {
   return new Promise((resolve, reject) => {
     const { bin, model } = piperPaths();
+    try { fs.chmodSync(bin, 0o755); } catch {}
     const out = path.join(os.tmpdir(), `tts-${Date.now()}.wav`);
     const proc = spawn(bin, ['--model', model, '--output_file', out], { stdio: ['pipe', 'ignore', 'pipe'] });
     let err = '';
