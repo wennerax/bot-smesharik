@@ -103,4 +103,11 @@ const releasesCommand = new SlashCommandBuilder()
       ),
   );
 
-module.exports = [helpCommand, releasesCommand, verifyCommand, roleCommand, settingsCommand];
+const voiceCommand = new SlashCommandBuilder()
+  .setName('voice')
+  .setDescription('Управление голосовым чтением сообщений')
+  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+  .addSubcommand((s) => s.setName('join').setDescription('Подключить бота к вашему голосовому каналу'))
+  .addSubcommand((s) => s.setName('leave').setDescription('Отключить бота от голосового канала'));
+
+module.exports = [helpCommand, releasesCommand, verifyCommand, roleCommand, settingsCommand, voiceCommand];

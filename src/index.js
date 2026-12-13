@@ -18,6 +18,7 @@ const { handleSettingsInteraction } = require('./settings');
 const { addRows, addSeparator, addText, createPanel } = require('./ui');
 const { registerGuildCommands } = require('./register-commands');
 const { hasReachedTenure, normalizeMilestone } = require('./tenure');
+const { join: joinVoice, leave: leaveVoice, speak: speakVoice } = require('./voice');
 const {
   checkForGithubReleases,
   getSelectedGithubReleaseSource,
@@ -467,6 +468,16 @@ async function handleInteraction(interaction) {
     }
     if (!interaction.isChatInputCommand()) return;
     if (interaction.commandName === 'releases') return await handleReleases(interaction);
+    if (interaction.commandName === 'voice') {
+      if (interaction.options.getSubcommand() === 'join') {
+        const vc = interaction.member.voice.channel;
+        if (!vc) return replyError(interaction, 'Зайдите в голосовой канал.');
+        joinVoice(vc);
+        return interaction.reply({ content: `Подключился к ${vc.name}.`, flags: MessageFlags.Ephemeral });
+      }
+      leaveVoice(interaction.guildId);
+      return interaction.reply({ content: 'Отключился.', flags: MessageFlags.Ephemeral });
+    }
     if (interaction.commandName === 'verify') await handleVerify(interaction);
     if (interaction.commandName === 'role') await handleRole(interaction);
   } catch (error) {
@@ -601,7 +612,7 @@ async function main() {
   await loadConfig();
 
   const client = new Client({
-    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
   });
 
   client.once('clientReady', () => {
@@ -651,6 +662,20 @@ async function main() {
     void handleInteraction(interaction).catch((error) => {
       console.error('Interaction handler failed:', error);
     });
+  });
+
+  client.on('messageCreate', async (message) => {
+    if (message.author.bot || !message.guild) return;
+    const conn = require('./voice').connections.get(message.guild.id);
+    if (!conn) return;
+    const member = message.member;
+    if (!member?.voice?.channelId) return;
+    // only users in the same voice channel the bot is in
+    const botChannelId = conn.joinConfig?.channelId;
+    if (botChannelId && member.voice.channelId !== botChannelId) return;
+    const text = message.content?.trim();
+    if (!text) return;
+    try { await speakVoice(message.guild.id, text); } catch (e) { console.error(e); }
   });
 
   await client.login(process.env.DISCORD_TOKEN);
