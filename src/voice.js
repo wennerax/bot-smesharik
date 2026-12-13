@@ -1,7 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawn } = require('node:child_process');
+const https = require('node:https');
+const { spawn, execSync } = require('node:child_process');
 const {
   joinVoiceChannel,
   createAudioPlayer,
@@ -13,21 +14,6 @@ const {
 
 const connections = new Map();
 
-const https = require('node:https');
-const { execSync } = require('node:child_process');
-
-function ensurePiper() {
-  const { bin } = piperPaths();
-  if (fs.existsSync(bin)) return bin;
-  const dir = path.dirname(path.dirname(bin));
-  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-  const tarPath = path.join(os.tmpdir(), 'piper.tar.gz');
-  // download
-  execSync(`curl -fsSL -o ${tarPath} https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz`, { stdio: 'inherit' });
-  execSync(`tar -xzf ${tarPath} -C ${dir}`, { stdio: 'inherit' });
-  try { fs.chmodSync(bin, 0o755); } catch {}
-  return bin;
-}
 function piperPaths() {
   return {
     bin: process.env.PIPER_BINARY || '/app/piper/piper/piper',
@@ -35,10 +21,37 @@ function piperPaths() {
   };
 }
 
-function synthesize(text) {
+function downloadFile(url, dest) {
   return new Promise((resolve, reject) => {
+    const file = fs.createWriteStream(dest);
+    https.get(url, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        file.close();
+        fs.unlinkSync(dest);
+        return resolve(downloadFile(res.headers.location, dest));
+      }
+      res.pipe(file);
+      file.on('finish', () => file.close(resolve));
+    }).on('error', (e) => { try { fs.unlinkSync(dest); } catch {} reject(e); });
+  });
+}
+
+async function ensurePiper() {
+  const { bin } = piperPaths();
+  if (fs.existsSync(bin)) return bin;
+  const dir = path.dirname(path.dirname(bin));
+  fs.mkdirSync(dir, { recursive: true });
+  const tarPath = path.join(os.tmpdir(), 'piper.tar.gz');
+  await downloadFile('https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz', tarPath);
+  execSync(`tar -xzf ${tarPath} -C ${dir}`);
+  try { fs.chmodSync(bin, 0o755); } catch {}
+  return bin;
+}
+
+function synthesize(text) {
+  return new Promise(async (resolve, reject) => {
     const { bin, model } = piperPaths();
-    ensurePiper();
+    try { await ensurePiper(); } catch (e) { return reject(e); }
     try { fs.chmodSync(bin, 0o755); } catch {}
     const out = path.join(os.tmpdir(), `tts-${Date.now()}.wav`);
     const proc = spawn(bin, ['--model', model, '--output_file', out], { stdio: ['pipe', 'ignore', 'pipe'] });
