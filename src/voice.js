@@ -15,8 +15,8 @@ const connections = new Map();
 
 function piperPaths() {
   return {
-    bin: process.env.PIPER_BINARY || 'piper',
-    model: process.env.PIPER_MODEL || path.join(process.cwd(), 'models', 'mari-russian-ru-medium.onnx'),
+    bin: process.env.PIPER_BINARY || '/app/piper/piper/piper',
+    model: process.env.PIPER_MODEL || '/app/models/mari-russian-ru-medium.onnx',
   };
 }
 
