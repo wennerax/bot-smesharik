@@ -108,4 +108,4 @@ function leave(guildId) {
   connections.delete(guildId);
 }
 
-module.exports = { join, leave, speak, connections };
+module.exports = { join, leave, speak, connections, piperPaths };
