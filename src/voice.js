@@ -47,22 +47,22 @@ async function ensurePiper() {
   const dir = path.dirname(path.dirname(bin));
   fs.mkdirSync(dir, { recursive: true });
   const tarPath = path.join(os.tmpdir(), 'piper.tar.gz');
-  await downloadFile(
-    'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz',
-    tarPath,
-  );
-  execSync(`tar -xzf "${tarPath}" -C "${dir}"`);
-  try { fs.unlinkSync(tarPath); } catch {}
-  // ищем бинарник piper в извлечённом дереве (структура архива может отличаться)
+  try {
+    await downloadFile(
+      'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz',
+      tarPath,
+    );
+    execSync(`tar -xzf "${tarPath}" -C "${dir}"`);
+    try { fs.unlinkSync(tarPath); } catch {}
+  } catch (e) {
+    return null;
+  }
   let found = bin;
   if (!fs.existsSync(found)) {
     found = findPiperBinary(dir) || found;
   }
   try { fs.chmodSync(found, 0o755); } catch {}
-  if (!fs.existsSync(found)) {
-    throw new Error(`piper не найден после распаковки в ${dir}. Положите бинарник в ${bin} или укажите PIPER_BINARY.`);
-  }
-  return found;
+  return fs.existsSync(found) ? found : null;
 }
 
 function findPiperBinary(root) {
@@ -73,16 +73,25 @@ function findPiperBinary(root) {
   return null;
 }
 
+async function resolvePiper() {
+  const bin = await ensurePiper();
+  return bin;
+}
+
 function synthesize(text) {
   return new Promise(async (resolve, reject) => {
     const { bin, model } = piperPaths();
-    try { await ensurePiper(); } catch (e) { return reject(new Error(`piper не найден и не удалось скачать: ${e.message}`)); }
-    try { fs.chmodSync(bin, 0o755); } catch {}
+    const resolved = await resolvePiper();
+    const binary = resolved || bin;
+    try { fs.chmodSync(binary, 0o755); } catch {}
+    if (!fs.existsSync(binary)) {
+      return reject(new Error(`piper не найден по ${binary}. Положите бинарник в ${bin} или укажите PIPER_BINARY в .env`));
+    }
     if (!fs.existsSync(model)) {
       return reject(new Error(`модель не найдена: ${model}. Положите mari-russian-ru-medium.onnx по этому пути.`));
     }
     const out = path.join(os.tmpdir(), `tts-${Date.now()}.wav`);
-    const proc = spawn(bin, ['--model', model, '--output_file', out], { stdio: ['pipe', 'ignore', 'pipe'] });
+    const proc = spawn(binary, ['--model', model, '--output_file', out], { stdio: ['pipe', 'ignore', 'pipe'] });
     let err = '';
     proc.stderr.on('data', (d) => (err += d));
     proc.on('error', (e) => reject(new Error(`spawn piper: ${e.message}`)));

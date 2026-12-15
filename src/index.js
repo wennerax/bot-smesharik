@@ -679,12 +679,16 @@ async function main() {
 
   await client.login(process.env.DISCORD_TOKEN);
 
-  const { piperPaths } = require('./voice');
+  const { piperPaths, resolvePiper } = require('./voice');
   const { bin, model } = piperPaths();
+  resolvePiper().then((resolved) => {
+    if (!resolved) {
+      console.warn(`[voice] piper не найден по ${bin}. Положите бинарник piper в ${bin} или задайте PIPER_BINARY.`);
+    } else {
+      console.log(`[voice] piper готов: ${resolved}`);
+    }
+  });
   const fsSync = require('node:fs');
-  if (!fsSync.existsSync(bin)) {
-    console.warn(`[voice] piper не найден по ${bin}. Бот попытается скачать его при первом использовании (нужен доступ в сеть и tar).`);
-  }
   if (!fsSync.existsSync(model)) {
     console.warn(`[voice] модель не найдена по ${model}. Положите mari-russian-ru-medium.onnx.`);
   }
