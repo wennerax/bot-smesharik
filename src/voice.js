@@ -52,9 +52,25 @@ async function ensurePiper() {
     tarPath,
   );
   execSync(`tar -xzf "${tarPath}" -C "${dir}"`);
-  try { fs.chmodSync(bin, 0o755); } catch {}
   try { fs.unlinkSync(tarPath); } catch {}
-  return bin;
+  // ищем бинарник piper в извлечённом дереве (структура архива может отличаться)
+  let found = bin;
+  if (!fs.existsSync(found)) {
+    found = findPiperBinary(dir) || found;
+  }
+  try { fs.chmodSync(found, 0o755); } catch {}
+  if (!fs.existsSync(found)) {
+    throw new Error(`piper не найден после распаковки в ${dir}. Положите бинарник в ${bin} или укажите PIPER_BINARY.`);
+  }
+  return found;
+}
+
+function findPiperBinary(root) {
+  for (const entry of fs.readdirSync(root, { recursive: true })) {
+    const full = path.join(root, entry);
+    try { const st = fs.statSync(full); if (st.isFile() && entry === 'piper' && (st.mode & 0o111)) return full; } catch {}
+  }
+  return null;
 }
 
 function synthesize(text) {
