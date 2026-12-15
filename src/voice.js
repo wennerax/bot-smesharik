@@ -83,10 +83,11 @@ function synthesize(text) {
     const { bin, model } = piperPaths();
     const resolved = await resolvePiper();
     const binary = resolved || bin;
-    try { fs.chmodSync(binary, 0o755); } catch {}
     if (!fs.existsSync(binary)) {
       return reject(new Error(`piper не найден по ${binary}. Положите бинарник в ${bin} или укажите PIPER_BINARY в .env`));
     }
+    try { fs.chmodSync(binary, 0o755); } catch {}
+    try { execSync(`chmod +x "${binary}"`); } catch {}
     if (!fs.existsSync(model)) {
       return reject(new Error(`модель не найдена: ${model}. Положите mari-russian-ru-medium.onnx по этому пути.`));
     }
