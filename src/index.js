@@ -1,4 +1,4 @@
-require('dotenv').config();
+﻿require('dotenv').config();
 
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
@@ -95,7 +95,7 @@ async function* listGuildMembers(guild) {
 async function addRoleToMembers(interaction, role, limit = Infinity) {
   const guildId = interaction.guildId;
   if (activeBulkGuilds.has(guildId)) {
-    return replyError(interaction, 'На этом сервере уже выполняется массовая выдача ролей.');
+    return replyError(interaction, 'РќР° СЌС‚РѕРј СЃРµСЂРІРµСЂРµ СѓР¶Рµ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ РјР°СЃСЃРѕРІР°СЏ РІС‹РґР°С‡Р° СЂРѕР»РµР№.');
   }
   activeBulkGuilds.add(guildId);
 
@@ -136,7 +136,7 @@ async function addRoleToMembers(interaction, role, limit = Infinity) {
     if (batch.length) await updateBatch();
 
     await interaction.editReply(
-      `Готово. Выдана роль ${role} участникам: ${added}. Не удалось: ${failed}.`,
+      `Р“РѕС‚РѕРІРѕ. Р’С‹РґР°РЅР° СЂРѕР»СЊ ${role} СѓС‡Р°СЃС‚РЅРёРєР°Рј: ${added}. РќРµ СѓРґР°Р»РѕСЃСЊ: ${failed}.`,
     );
   } finally {
     activeBulkGuilds.delete(guildId);
@@ -155,22 +155,22 @@ async function requestBulkConfirmation(interaction, role, limit = Infinity) {
   expiry.unref?.();
 
   const target = Number.isFinite(limit)
-    ? `до **${limit}** участников без этой роли`
-    : 'всех участников без этой роли';
-  const panel = createPanel(interaction.guild, interaction.guild.name, 'ПОДТВЕРЖДЕНИЕ ДЕЙСТВИЯ');
-  addText(panel, `### ⚠️ Массовая выдача роли\nБудет выдана роль ${role} для ${target}.`);
+    ? `РґРѕ **${limit}** СѓС‡Р°СЃС‚РЅРёРєРѕРІ Р±РµР· СЌС‚РѕР№ СЂРѕР»Рё`
+    : 'РІСЃРµС… СѓС‡Р°СЃС‚РЅРёРєРѕРІ Р±РµР· СЌС‚РѕР№ СЂРѕР»Рё';
+  const panel = createPanel(interaction.guild, interaction.guild.name, 'РџРћР”РўР’Р•Р Р–Р”Р•РќРР• Р”Р•Р™РЎРўР’РРЇ');
+  addText(panel, `### вљ пёЏ РњР°СЃСЃРѕРІР°СЏ РІС‹РґР°С‡Р° СЂРѕР»Рё\nР‘СѓРґРµС‚ РІС‹РґР°РЅР° СЂРѕР»СЊ ${role} РґР»СЏ ${target}.`);
   addSeparator(panel);
   addRows(panel, [new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`bulk:confirm:${token}`)
-      .setLabel('Подтвердить')
+      .setLabel('РџРѕРґС‚РІРµСЂРґРёС‚СЊ')
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId(`bulk:cancel:${token}`)
-      .setLabel('Отмена')
+      .setLabel('РћС‚РјРµРЅР°')
       .setStyle(ButtonStyle.Secondary),
   )]);
-  addText(panel, '-# ПОДТВЕРЖДЕНИЕ ДЕЙСТВУЕТ 60 СЕКУНД');
+  addText(panel, '-# РџРћР”РўР’Р•Р Р–Р”Р•РќРР• Р”Р•Р™РЎРўР’РЈР•Рў 60 РЎР•РљРЈРќР”');
   return interaction.reply({
     components: [panel],
     flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
@@ -189,22 +189,22 @@ async function requestVerificationConfirmation(interaction, limit = Infinity) {
   expiry.unref?.();
 
   const target = Number.isFinite(limit)
-    ? `до **${limit}** участников`
-    : 'всех участников';
-  const panel = createPanel(interaction.guild, interaction.guild.name, 'ПОДТВЕРЖДЕНИЕ УЧАСТНИКОВ');
-  addText(panel, `### 🛡️ Разрешить доступ\nДля ${target} будет включено исключение из требований проверки Discord.`);
+    ? `РґРѕ **${limit}** СѓС‡Р°СЃС‚РЅРёРєРѕРІ`
+    : 'РІСЃРµС… СѓС‡Р°СЃС‚РЅРёРєРѕРІ';
+  const panel = createPanel(interaction.guild, interaction.guild.name, 'РџРћР”РўР’Р•Р Р–Р”Р•РќРР• РЈР§РђРЎРўРќРРљРћР’');
+  addText(panel, `### рџ›ЎпёЏ Р Р°Р·СЂРµС€РёС‚СЊ РґРѕСЃС‚СѓРї\nР”Р»СЏ ${target} Р±СѓРґРµС‚ РІРєР»СЋС‡РµРЅРѕ РёСЃРєР»СЋС‡РµРЅРёРµ РёР· С‚СЂРµР±РѕРІР°РЅРёР№ РїСЂРѕРІРµСЂРєРё Discord.`);
   addSeparator(panel);
   addRows(panel, [new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`bulk:confirm:${token}`)
-      .setLabel('Подтвердить')
+      .setLabel('РџРѕРґС‚РІРµСЂРґРёС‚СЊ')
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId(`bulk:cancel:${token}`)
-      .setLabel('Отмена')
+      .setLabel('РћС‚РјРµРЅР°')
       .setStyle(ButtonStyle.Secondary),
   )]);
-  addText(panel, '-# ДЕЙСТВИЕ ДЕЙСТВИТЕЛЬНО 60 СЕКУНД');
+  addText(panel, '-# Р”Р•Р™РЎРўР’РР• Р”Р•Р™РЎРўР’РРўР•Р›Р¬РќРћ 60 РЎР•РљРЈРќР”');
   return interaction.reply({
     components: [panel],
     flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
@@ -223,7 +223,7 @@ async function bypassMemberVerification(member, reason) {
 async function bypassVerificationForMembers(interaction, limit = Infinity) {
   const guildId = interaction.guildId;
   if (activeBulkGuilds.has(guildId)) {
-    return replyError(interaction, 'На этом сервере уже выполняется массовое действие.');
+    return replyError(interaction, 'РќР° СЌС‚РѕРј СЃРµСЂРІРµСЂРµ СѓР¶Рµ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ РјР°СЃСЃРѕРІРѕРµ РґРµР№СЃС‚РІРёРµ.');
   }
   activeBulkGuilds.add(guildId);
 
@@ -264,7 +264,7 @@ async function bypassVerificationForMembers(interaction, limit = Infinity) {
     if (batch.length) await updateBatch();
 
     await interaction.editReply(
-      `Готово. Исключение из требований проверки включено для участников: ${confirmed}. Не удалось: ${failed}.`,
+      `Р“РѕС‚РѕРІРѕ. РСЃРєР»СЋС‡РµРЅРёРµ РёР· С‚СЂРµР±РѕРІР°РЅРёР№ РїСЂРѕРІРµСЂРєРё РІРєР»СЋС‡РµРЅРѕ РґР»СЏ СѓС‡Р°СЃС‚РЅРёРєРѕРІ: ${confirmed}. РќРµ СѓРґР°Р»РѕСЃСЊ: ${failed}.`,
     );
   } finally {
     activeBulkGuilds.delete(guildId);
@@ -278,24 +278,24 @@ async function handleBulkConfirmation(interaction) {
   const [, action, token] = match;
   const pending = pendingBulkActions.get(token);
   if (!pending || pending.guildId !== interaction.guildId || pending.userId !== interaction.user.id) {
-    return replyError(interaction, 'Это подтверждение устарело или принадлежит другому участнику.');
+    return replyError(interaction, 'Р­С‚Рѕ РїРѕРґС‚РІРµСЂР¶РґРµРЅРёРµ СѓСЃС‚Р°СЂРµР»Рѕ РёР»Рё РїСЂРёРЅР°РґР»РµР¶РёС‚ РґСЂСѓРіРѕРјСѓ СѓС‡Р°СЃС‚РЅРёРєСѓ.');
   }
   pendingBulkActions.delete(token);
 
   if (action === 'cancel') {
-    return interaction.update({ content: 'Массовая выдача отменена.', embeds: [], components: [] });
+    return interaction.update({ content: 'РњР°СЃСЃРѕРІР°СЏ РІС‹РґР°С‡Р° РѕС‚РјРµРЅРµРЅР°.', embeds: [], components: [] });
   }
 
   if (pending.verification) {
     if (!botCanManageRoles(interaction.guild)) {
-      return replyError(interaction, 'Боту нужно разрешение «Управлять ролями» для изменения флага проверки.');
+      return replyError(interaction, 'Р‘РѕС‚Сѓ РЅСѓР¶РЅРѕ СЂР°Р·СЂРµС€РµРЅРёРµ В«РЈРїСЂР°РІР»СЏС‚СЊ СЂРѕР»СЏРјРёВ» РґР»СЏ РёР·РјРµРЅРµРЅРёСЏ С„Р»Р°РіР° РїСЂРѕРІРµСЂРєРё.');
     }
     return bypassVerificationForMembers(interaction, pending.limit);
   }
 
   const role = interaction.guild.roles.cache.get(pending.roleId);
   if (!roleIsManageable(interaction.guild, role) || !botCanManageRoles(interaction.guild)) {
-    return replyError(interaction, 'Роль больше недоступна боту. Проверьте права и иерархию ролей.');
+    return replyError(interaction, 'Р РѕР»СЊ Р±РѕР»СЊС€Рµ РЅРµРґРѕСЃС‚СѓРїРЅР° Р±РѕС‚Сѓ. РџСЂРѕРІРµСЂСЊС‚Рµ РїСЂР°РІР° Рё РёРµСЂР°СЂС…РёСЋ СЂРѕР»РµР№.');
   }
   return addRoleToMembers(interaction, role, pending.limit);
 }
@@ -307,24 +307,24 @@ async function handleVerify(interaction) {
   if (subcommand === 'auto') {
     guildConfig.verifyNewMembers = interaction.options.getBoolean('enabled');
     await saveConfig();
-    const state = guildConfig.verifyNewMembers ? 'включено' : 'выключено';
-    return interaction.reply({ content: `Автоматическое разрешение новым участникам ${state}.`, flags: MessageFlags.Ephemeral });
+    const state = guildConfig.verifyNewMembers ? 'РІРєР»СЋС‡РµРЅРѕ' : 'РІС‹РєР»СЋС‡РµРЅРѕ';
+    return interaction.reply({ content: `РђРІС‚РѕРјР°С‚РёС‡РµСЃРєРѕРµ СЂР°Р·СЂРµС€РµРЅРёРµ РЅРѕРІС‹Рј СѓС‡Р°СЃС‚РЅРёРєР°Рј ${state}.`, flags: MessageFlags.Ephemeral });
   }
 
   if (!botCanManageRoles(interaction.guild)) {
-    return replyError(interaction, 'Боту нужно разрешение «Управлять ролями» для изменения флага проверки.');
+    return replyError(interaction, 'Р‘РѕС‚Сѓ РЅСѓР¶РЅРѕ СЂР°Р·СЂРµС€РµРЅРёРµ В«РЈРїСЂР°РІР»СЏС‚СЊ СЂРѕР»СЏРјРёВ».');
   }
 
   if (subcommand === 'member') {
     const user = interaction.options.getUser('user');
     const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-    if (!member) return replyError(interaction, 'Участник не найден на этом сервере.');
-    if (!member.manageable) return replyError(interaction, 'Бот не может управлять этим участником из-за иерархии ролей.');
-    if (member.user.bot) return replyError(interaction, 'Нельзя подтверждать ботов этой командой.');
+    if (!member) return replyError(interaction, 'РЈС‡Р°СЃС‚РЅРёРє РЅРµ РЅР°Р№РґРµРЅ РЅР° СЌС‚РѕРј СЃРµСЂРІРµСЂРµ.');
+    if (!member.manageable) return replyError(interaction, 'Р‘РѕС‚ РЅРµ РјРѕР¶РµС‚ СѓРїСЂР°РІР»СЏС‚СЊ СЌС‚РёРј СѓС‡Р°СЃС‚РЅРёРєРѕРј РёР·-Р·Р° РёРµСЂР°СЂС…РёРё СЂРѕР»РµР№.');
+    if (member.user.bot) return replyError(interaction, 'РќРµР»СЊР·СЏ РїРѕРґС‚РІРµСЂР¶РґР°С‚СЊ Р±РѕС‚РѕРІ СЌС‚РѕР№ РєРѕРјР°РЅРґРѕР№.');
     if (!await bypassMemberVerification(member, 'Verification bypass approved by server administrator')) {
-      return interaction.reply({ content: `Для участника ${user} исключение из проверки уже включено.`, flags: MessageFlags.Ephemeral });
+      return interaction.reply({ content: `Р”Р»СЏ СѓС‡Р°СЃС‚РЅРёРєР° ${user} РёСЃРєР»СЋС‡РµРЅРёРµ РёР· РїСЂРѕРІРµСЂРєРё СѓР¶Рµ РІРєР»СЋС‡РµРЅРѕ.`, flags: MessageFlags.Ephemeral });
     }
-    return interaction.reply({ content: `Для участника ${user} включено исключение из требований проверки Discord.`, flags: MessageFlags.Ephemeral });
+    return interaction.reply({ content: `Р”Р»СЏ СѓС‡Р°СЃС‚РЅРёРєР° ${user} РІРєР»СЋС‡РµРЅРѕ РёСЃРєР»СЋС‡РµРЅРёРµ РёР· С‚СЂРµР±РѕРІР°РЅРёР№ РїСЂРѕРІРµСЂРєРё Discord.`, flags: MessageFlags.Ephemeral });
   }
 
   const count = subcommand === 'batch'
@@ -340,30 +340,30 @@ async function handleRole(interaction) {
   if (subcommand === 'auto') {
     const role = interaction.options.getRole('role');
     if (!roleIsManageable(interaction.guild, role)) {
-      return replyError(interaction, 'Бот не может управлять этой ролью. Поднимите его роль выше неё.');
+      return replyError(interaction, 'Р‘РѕС‚ РЅРµ РјРѕР¶РµС‚ СѓРїСЂР°РІР»СЏС‚СЊ СЌС‚РѕР№ СЂРѕР»СЊСЋ. РџРѕРґРЅРёРјРёС‚Рµ РµРіРѕ СЂРѕР»СЊ РІС‹С€Рµ РЅРµС‘.');
     }
     guildConfig.autoRoleId = role.id;
     guildConfig.autoRoleEnabled = interaction.options.getBoolean('enabled');
     await saveConfig();
-    const state = guildConfig.autoRoleEnabled ? 'включена' : 'выключена';
-    return interaction.reply({ content: `Автовыдача роли ${role} ${state}.`, flags: MessageFlags.Ephemeral });
+    const state = guildConfig.autoRoleEnabled ? 'РІРєР»СЋС‡РµРЅР°' : 'РІС‹РєР»СЋС‡РµРЅР°';
+    return interaction.reply({ content: `РђРІС‚РѕРІС‹РґР°С‡Р° СЂРѕР»Рё ${role} ${state}.`, flags: MessageFlags.Ephemeral });
   }
 
   const role = interaction.options.getRole('role');
   if (!roleIsManageable(interaction.guild, role)) {
-    return replyError(interaction, 'Бот не может управлять этой ролью. Поднимите его роль выше неё.');
+    return replyError(interaction, 'Р‘РѕС‚ РЅРµ РјРѕР¶РµС‚ СѓРїСЂР°РІР»СЏС‚СЊ СЌС‚РѕР№ СЂРѕР»СЊСЋ. РџРѕРґРЅРёРјРёС‚Рµ РµРіРѕ СЂРѕР»СЊ РІС‹С€Рµ РЅРµС‘.');
   }
   if (!botCanManageRoles(interaction.guild)) {
-    return replyError(interaction, 'Боту нужно разрешение «Управлять ролями».');
+    return replyError(interaction, 'Р‘РѕС‚Сѓ РЅСѓР¶РЅРѕ СЂР°Р·СЂРµС€РµРЅРёРµ В«РЈРїСЂР°РІР»СЏС‚СЊ СЂРѕР»СЏРјРёВ».');
   }
 
   if (subcommand === 'give') {
     const user = interaction.options.getUser('user');
     const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-    if (!member) return replyError(interaction, 'Участник не найден на этом сервере.');
-    if (!member.manageable) return replyError(interaction, 'Бот не может управлять этим участником из-за иерархии ролей.');
+    if (!member) return replyError(interaction, 'РЈС‡Р°СЃС‚РЅРёРє РЅРµ РЅР°Р№РґРµРЅ РЅР° СЌС‚РѕРј СЃРµСЂРІРµСЂРµ.');
+    if (!member.manageable) return replyError(interaction, 'Р‘РѕС‚ РЅРµ РјРѕР¶РµС‚ СѓРїСЂР°РІР»СЏС‚СЊ СЌС‚РёРј СѓС‡Р°СЃС‚РЅРёРєРѕРј РёР·-Р·Р° РёРµСЂР°СЂС…РёРё СЂРѕР»РµР№.');
     await member.roles.add(role, 'Role assigned by server moderator');
-    return interaction.reply({ content: `Роль ${role} выдана участнику ${user}.`, flags: MessageFlags.Ephemeral });
+    return interaction.reply({ content: `Р РѕР»СЊ ${role} РІС‹РґР°РЅР° СѓС‡Р°СЃС‚РЅРёРєСѓ ${user}.`, flags: MessageFlags.Ephemeral });
   }
 
   await requestBulkConfirmation(interaction, role);
@@ -377,13 +377,13 @@ async function handleReleases(interaction) {
   if (subcommand === 'auto') {
     const enabled = interaction.options.getBoolean('enabled');
     if (enabled && !source.channelId) {
-      return replyError(interaction, 'Сначала выберите канал для текущего источника в `/settings` → `Релизы GitHub`.');
+      return replyError(interaction, 'РЎРЅР°С‡Р°Р»Р° РІС‹Р±РµСЂРёС‚Рµ РєР°РЅР°Р» РґР»СЏ С‚РµРєСѓС‰РµРіРѕ РёСЃС‚РѕС‡РЅРёРєР° РІ `/settings` в†’ `Р РµР»РёР·С‹ GitHub`.');
     }
     source.autoEnabled = enabled;
     await saveConfig();
-    const state = source.autoEnabled ? 'включены' : 'выключены';
+    const state = source.autoEnabled ? 'РІРєР»СЋС‡РµРЅС‹' : 'РІС‹РєР»СЋС‡РµРЅС‹';
     await interaction.reply({
-      content: `Автоматические уведомления для ${source.repository} ${state}.${source.channelId ? ` Канал: <#${source.channelId}>.` : ''}`,
+      content: `РђРІС‚РѕРјР°С‚РёС‡РµСЃРєРёРµ СѓРІРµРґРѕРјР»РµРЅРёСЏ РґР»СЏ ${source.repository} ${state}.${source.channelId ? ` РљР°РЅР°Р»: <#${source.channelId}>.` : ''}`,
       flags: MessageFlags.Ephemeral,
     });
     if (source.autoEnabled) {
@@ -401,7 +401,7 @@ async function handleReleases(interaction) {
   }
 
   if (!source.channelId) {
-    return replyError(interaction, 'Сначала выберите канал для текущего источника в `/settings` → `Релизы GitHub`.');
+    return replyError(interaction, 'РЎРЅР°С‡Р°Р»Р° РІС‹Р±РµСЂРёС‚Рµ РєР°РЅР°Р» РґР»СЏ С‚РµРєСѓС‰РµРіРѕ РёСЃС‚РѕС‡РЅРёРєР° РІ `/settings` в†’ `Р РµР»РёР·С‹ GitHub`.');
   }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const result = await postLatestGithubRelease({
@@ -413,16 +413,16 @@ async function handleReleases(interaction) {
     channelId: source.channelId,
   });
   if (result.posted) {
-    return interaction.editReply(`Последний релиз **${result.release.tag_name}** из ${source.repository} отправлен в <#${source.channelId}>.`);
+    return interaction.editReply(`РџРѕСЃР»РµРґРЅРёР№ СЂРµР»РёР· **${result.release.tag_name}** РёР· ${source.repository} РѕС‚РїСЂР°РІР»РµРЅ РІ <#${source.channelId}>.`);
   }
-  if (result.skipped) return interaction.editReply('Проверка релизов уже выполняется. Попробуйте ещё раз через минуту.');
-  return interaction.editReply('Не удалось найти опубликованный релиз для отправки.');
+  if (result.skipped) return interaction.editReply('РџСЂРѕРІРµСЂРєР° СЂРµР»РёР·РѕРІ СѓР¶Рµ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ. РџРѕРїСЂРѕР±СѓР№С‚Рµ РµС‰С‘ СЂР°Р· С‡РµСЂРµР· РјРёРЅСѓС‚Сѓ.');
+  return interaction.editReply('РќРµ СѓРґР°Р»РѕСЃСЊ РЅР°Р№С‚Рё РѕРїСѓР±Р»РёРєРѕРІР°РЅРЅС‹Р№ СЂРµР»РёР· РґР»СЏ РѕС‚РїСЂР°РІРєРё.');
 }
 
 async function handleInteraction(interaction) {
   if (!interaction.inGuild()) return;
   if (!isAdministrator(interaction)) {
-    return replyError(interaction, 'Команды бота доступны только администраторам сервера.');
+    return replyError(interaction, 'РљРѕРјР°РЅРґС‹ Р±РѕС‚Р° РґРѕСЃС‚СѓРїРЅС‹ С‚РѕР»СЊРєРѕ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂР°Рј СЃРµСЂРІРµСЂР°.');
   }
   if ((interaction.isChatInputCommand() && interaction.commandName === 'help')
     || interaction.customId?.startsWith('help:')) {
@@ -430,7 +430,7 @@ async function handleInteraction(interaction) {
       return await handleHelpInteraction(interaction);
     } catch (error) {
       console.error(`Help interaction ${interaction.customId ?? 'command'} failed:`, error);
-      return replyError(interaction, 'Не удалось открыть справку. Попробуйте ещё раз.');
+      return replyError(interaction, 'РќРµ СѓРґР°Р»РѕСЃСЊ РѕС‚РєСЂС‹С‚СЊ СЃРїСЂР°РІРєСѓ. РџРѕРїСЂРѕР±СѓР№С‚Рµ РµС‰С‘ СЂР°Р·.');
     }
   }
 
@@ -482,7 +482,7 @@ async function handleInteraction(interaction) {
     if (interaction.commandName === 'role') await handleRole(interaction);
   } catch (error) {
     console.error(`Interaction ${interaction.commandName ?? interaction.customId} failed:`, error);
-    await replyError(interaction, 'Не удалось выполнить команду. Проверьте права бота и иерархию ролей.');
+    await replyError(interaction, 'РќРµ СѓРґР°Р»РѕСЃСЊ РІС‹РїРѕР»РЅРёС‚СЊ РєРѕРјР°РЅРґСѓ. РџСЂРѕРІРµСЂСЊС‚Рµ РїСЂР°РІР° Р±РѕС‚Р° Рё РёРµСЂР°СЂС…РёСЋ СЂРѕР»РµР№.');
   }
 }
 
@@ -601,7 +601,7 @@ async function runServiceRoleSweep(client) {
 
 async function main() {
   if (!process.env.DISCORD_TOKEN) {
-    throw new Error('Укажите DISCORD_TOKEN в файле .env');
+    throw new Error('Укажите DISCORD_TOKEN в .env');
   }
 
   await registerGuildCommands({
@@ -620,9 +620,9 @@ async function main() {
     const targetGuild = targetGuildId ? client.guilds.cache.get(targetGuildId) : null;
     console.log(`Бот запущен: ${client.user.tag} (PID ${process.pid}); серверов: ${client.guilds.cache.size}`);
     if (targetGuild) {
-      console.log(`Бот состоит в целевом сервере: ${targetGuild.name} (${targetGuild.id}).`);
+      console.log(`Бот на сервере: ${targetGuild.name} (${targetGuild.id}).`);
     } else if (targetGuildId) {
-      console.warn(`Бот не состоит в сервере ${targetGuildId}. Пригласите bot-user на Squad Смешарики.`);
+      console.warn(`Бот не на сервере ${targetGuildId}.`);
     }
     void runServiceRoleSweep(client);
     startGithubReleaseWatcher(client, config, saveConfig, targetGuildId);
@@ -670,7 +670,6 @@ async function main() {
     if (!conn) return;
     const member = message.member;
     if (!member?.voice?.channelId) return;
-    // only users in the same voice channel the bot is in
     const botChannelId = conn.joinConfig?.channelId;
     if (botChannelId && member.voice.channelId !== botChannelId) return;
     const text = message.content?.trim();
@@ -679,6 +678,16 @@ async function main() {
   });
 
   await client.login(process.env.DISCORD_TOKEN);
+
+  const { piperPaths } = require('./voice');
+  const { bin, model } = piperPaths();
+  const fsSync = require('node:fs');
+  if (!fsSync.existsSync(bin)) {
+    console.warn(`[voice] piper не найден по ${bin}. Бот попытается скачать его при первом использовании (нужен доступ в сеть и tar).`);
+  }
+  if (!fsSync.existsSync(model)) {
+    console.warn(`[voice] модель не найдена по ${model}. Положите mari-russian-ru-medium.onnx.`);
+  }
 }
 
 main().catch((error) => {
