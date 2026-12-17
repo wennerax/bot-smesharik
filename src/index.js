@@ -18,7 +18,7 @@ const { handleSettingsInteraction } = require('./settings');
 const { addRows, addSeparator, addText, createPanel } = require('./ui');
 const { registerGuildCommands } = require('./register-commands');
 const { hasReachedTenure, normalizeMilestone } = require('./tenure');
-const { join: joinVoice, leave: leaveVoice, speak: speakVoice } = require('./voice');
+const { join: joinVoice, leave: leaveVoice, speak: speakVoice, joinStay: joinStayVoice } = require('./voice');
 const {
   checkForGithubReleases,
   getSelectedGithubReleaseSource,
@@ -469,11 +469,31 @@ async function handleInteraction(interaction) {
     if (!interaction.isChatInputCommand()) return;
     if (interaction.commandName === 'releases') return await handleReleases(interaction);
     if (interaction.commandName === 'voice') {
-      if (interaction.options.getSubcommand() === 'join') {
+      const sub = interaction.options.getSubcommand();
+      if (sub === 'join') {
         const vc = interaction.member.voice.channel;
         if (!vc) return replyError(interaction, 'Зайдите в голосовой канал.');
         joinVoice(vc);
-        return interaction.reply({ content: `Подключился к ${vc.name}.`, flags: MessageFlags.Ephemeral });
+        return interaction.reply({ content: `Подключился к **${vc.name}**.`, flags: MessageFlags.Ephemeral });
+      }
+      if (sub === 'stay') {
+        const vc = interaction.member.voice.channel;
+        if (!vc) return replyError(interaction, 'Зайдите в голосовой канал.');
+        joinStayVoice(vc);
+        return interaction.reply({ content: `Буду постоянно в **${vc.name}**. Чтобы выгнать — \`/voice leave\`.`, flags: MessageFlags.Ephemeral });
+      }
+      if (sub === 'move') {
+        const targetChannel = interaction.options.getChannel('channel') || interaction.member.voice.channel;
+        if (!targetChannel) return replyError(interaction, 'Укажите канал или зайдите в голосовой канал.');
+        if (!targetChannel.isVoiceBased?.()) return replyError(interaction, 'Это не голосовой канал.');
+        const { stayChannels } = require('./voice');
+        const isStay = stayChannels.has(interaction.guildId);
+        if (isStay) {
+          joinStayVoice(targetChannel);
+        } else {
+          joinVoice(targetChannel);
+        }
+        return interaction.reply({ content: `Перемещён в **${targetChannel.name}**.`, flags: MessageFlags.Ephemeral });
       }
       leaveVoice(interaction.guildId);
       return interaction.reply({ content: 'Отключился.', flags: MessageFlags.Ephemeral });
@@ -672,9 +692,19 @@ async function main() {
     if (!member?.voice?.channelId) return;
     const botChannelId = conn.joinConfig?.channelId;
     if (botChannelId && member.voice.channelId !== botChannelId) return;
-    const text = message.content?.trim();
+    // читаем только обычный текст, без ссылок, команд и упоминаний
+    let text = message.content?.trim();
     if (!text) return;
-    try { await speakVoice(message.guild.id, text); } catch (e) { console.error(e); }
+    if (text.startsWith('/') || text.startsWith('!') || text.startsWith('.')) return;
+    // убираем ссылки и упоминания перед чтением
+    text = text
+      .replace(/https?:\/\/\S+/gi, 'ссылка')
+      .replace(/<@!?\d+>/g, '')
+      .replace(/<#\d+>/g, '')
+      .replace(/<a?:\w+:\d+>/g, '')
+      .trim();
+    if (!text) return;
+    try { await speakVoice(message.guild.id, text); } catch (e) { console.error('[voice] speak error:', e.message); }
   });
 
   await client.login(process.env.DISCORD_TOKEN);

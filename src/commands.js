@@ -108,6 +108,14 @@ const voiceCommand = new SlashCommandBuilder()
   .setDescription('Управление голосовым чтением сообщений')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
   .addSubcommand((s) => s.setName('join').setDescription('Подключить бота к вашему голосовому каналу'))
-  .addSubcommand((s) => s.setName('leave').setDescription('Отключить бота от голосового канала'));
+  .addSubcommand((s) => s.setName('leave').setDescription('Отключить бота от голосового канала'))
+  .addSubcommand((s) => s.setName('stay').setDescription('Бот войдёт в ваш войс и будет там постоянно'))
+  .addSubcommand((s) =>
+    s.setName('move')
+      .setDescription('Переместить бота в другой голосовой канал')
+      .addChannelOption((o) =>
+        o.setName('channel').setDescription('Голосовой канал').setRequired(false),
+      ),
+  );
 
 module.exports = [helpCommand, releasesCommand, verifyCommand, roleCommand, settingsCommand, voiceCommand];

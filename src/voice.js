@@ -10,9 +10,21 @@ const {
   AudioPlayerStatus,
   NoSubscriberBehavior,
   getVoiceConnection,
+  VoiceConnectionStatus,
+  entersState,
 } = require('@discordjs/voice');
 
 const connections = new Map();
+
+// guildId -> { channelId, guildId, adapterCreator } — постоянный канал
+const stayChannels = new Map();
+
+// rate limit на TTS: не чаще 1 сообщения в секунду на гильдию
+const lastSpeak = new Map();
+const SPEAK_COOLDOWN_MS = 1000;
+
+// лимит длины текста чтобы не синтезировать портянки
+const MAX_TTS_LENGTH = 300;
 
 function piperPaths() {
   return {
@@ -108,10 +120,20 @@ function synthesize(text) {
 async function speak(guildId, text) {
   const conn = connections.get(guildId);
   if (!conn) return;
-  const file = await synthesize(text);
+
+  // rate limit
+  const now = Date.now();
+  const last = lastSpeak.get(guildId) || 0;
+  if (now - last < SPEAK_COOLDOWN_MS) return;
+  lastSpeak.set(guildId, now);
+
+  // обрезаем слишком длинные сообщения
+  const safeText = typeof text === 'string' ? text.slice(0, MAX_TTS_LENGTH) : '';
+  if (!safeText.trim()) return;
+
+  const file = await synthesize(safeText);
   const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
-  const resource = createAudioResource(file);
-  conn.subscribe(player);
+  const resource = createAudioResource(file);  conn.subscribe(player);
   player.play(resource);
   player.on(AudioPlayerStatus.Idle, () => {
     try { fs.unlinkSync(file); } catch {}
@@ -128,10 +150,51 @@ function join(channel) {
   return conn;
 }
 
+// Войти в канал и остаться — при дисконнекте переподключиться автоматически
+function joinStay(channel) {
+  stayChannels.set(channel.guild.id, {
+    channelId: channel.id,
+    guildId: channel.guild.id,
+    adapterCreator: channel.guild.voiceAdapterCreator,
+  });
+  return _connectStay(channel.guild.id, channel);
+}
+
+function _connectStay(guildId, channel) {
+  const opts = channel
+    ? { channelId: channel.id, guildId: channel.guild.id, adapterCreator: channel.guild.voiceAdapterCreator }
+    : stayChannels.get(guildId);
+  if (!opts) return null;
+
+  const conn = joinVoiceChannel({ ...opts, selfDeaf: true });
+  connections.set(guildId, conn);
+
+  conn.on(VoiceConnectionStatus.Disconnected, async () => {
+    if (!stayChannels.has(guildId)) return; // выгнали командой — не переподключаться
+    try {
+      // ждём 5 секунд — вдруг это кратковременный обрыв и Discord сам восстановит
+      await entersState(conn, VoiceConnectionStatus.Connecting, 5_000);
+    } catch {
+      // не восстановился — переподключаемся вручную
+      if (!stayChannels.has(guildId)) return;
+      try {
+        conn.destroy();
+      } catch {}
+      setTimeout(() => {
+        if (stayChannels.has(guildId)) _connectStay(guildId, null);
+      }, 3_000);
+    }
+  });
+
+  return conn;
+}
+
 function leave(guildId) {
+  stayChannels.delete(guildId); // отключаем stay-режим
+  lastSpeak.delete(guildId);
   const conn = getVoiceConnection(guildId) || connections.get(guildId);
   if (conn) conn.destroy();
   connections.delete(guildId);
 }
 
-module.exports = { join, leave, speak, connections, piperPaths };
+module.exports = { join, joinStay, leave, speak, connections, stayChannels, piperPaths };
