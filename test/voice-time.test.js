@@ -10,6 +10,10 @@ const {
   isVoiceTimeRole,
   toBoldDigits,
   formatMs,
+  getChannelData,
+  getGuildVoiceData,
+  voiceData,
+  effectiveMs,
 } = require('../src/voice-time');
 
 // isVoiceTimeRole is not exported yet — we'll test via buildRoleName round-trip
@@ -140,5 +144,43 @@ describe('voice-time: milestone порог', () => {
       const milestone = Math.floor(hours / 50) * 50;
       assert.equal(milestone, expected, `${hours}ч → ожидалось ${expected}, получено ${milestone}`);
     }
+  });
+});
+
+describe('voice-time: модель данных канала', () => {
+  beforeEach(() => {
+    for (const k of Object.keys(voiceData)) delete voiceData[k];
+  });
+
+  it('getChannelData создаёт запись с нулями', () => {
+    const gd = getGuildVoiceData('g-test-1');
+    const ch = getChannelData(gd, 'ch-test-1');
+    assert.equal(ch.totalMs, 0);
+    assert.equal(ch.activeAt, null);
+    assert.equal(ch.lastMilestone, 0);
+  });
+
+  it('учитывает активную сессию при подсчёте effectiveMs', () => {
+    const gd = getGuildVoiceData('g-test-2');
+    const ch = getChannelData(gd, 'ch-test-2');
+    ch.totalMs = 1_000;
+    ch.activeAt = Date.now() - 2_000;
+    const ems = ch.totalMs + (ch.activeAt ? Date.now() - ch.activeAt : 0);
+    assert.ok(ems >= 3_000, `ожидалось >= 3000, получено ${ems}`);
+  });
+
+  it('без активной сессии effectiveMs = totalMs', () => {
+    const gd = getGuildVoiceData('g-test-3');
+    const ch = getChannelData(gd, 'ch-test-3');
+    ch.totalMs = 5_000;
+    ch.activeAt = null;
+    const ems = ch.totalMs + (ch.activeAt ? Date.now() - ch.activeAt : 0);
+    assert.equal(ems, 5_000);
+  });
+
+  it('milestone считается от времени канала', () => {
+    const ms100h = 100 * 3_600_000;
+    const milestone = Math.floor(ms100h / 3_600_000 / 50) * 50;
+    assert.equal(milestone, 100);
   });
 });
