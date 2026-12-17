@@ -282,7 +282,10 @@ async function checkMilestone(client, guildId, userId, channelId) {
   const guildData = getGuildVoiceData(guildId);
   const memberData = getMemberChannelData(guildData, userId, channelId);
 
-  const hoursTotal = memberData.totalMs / 3_600_000;
+  // Include active session time in total
+  const now = Date.now();
+  const effectiveMs = memberData.totalMs + (memberData.joinedAt ? now - memberData.joinedAt : 0);
+  const hoursTotal = effectiveMs / 3_600_000;
   const milestone = Math.floor(hoursTotal / 50) * 50;
 
   if (milestone === 0 || milestone <= memberData.lastMilestone) return;
@@ -481,24 +484,54 @@ async function checkActiveMilestones(client) {
 
       for (const member of channel.members.values()) {
         if (member.user.bot) continue;
-        const data = getMemberChannelData(guildData, member.id, channelId);
-        // Temporarily compute totalMs including current session for milestone check
-        const now = Date.now();
-        const sessionMs = data.joinedAt ? now - data.joinedAt : 0;
-        const effectiveMs = data.totalMs + sessionMs;
-        const hoursTotal = effectiveMs / 3_600_000;
-        const milestone = Math.floor(hoursTotal / 50) * 50;
-        if (milestone > 0 && milestone > data.lastMilestone) {
-          // Flush current session into totalMs before checking
-          if (data.joinedAt) {
-            data.totalMs += now - data.joinedAt;
-            data.joinedAt = now; // reset session start to now
-          }
-          await checkMilestone(client, guildId, member.id, channelId);
-        }
+        await checkMilestone(client, guildId, member.id, channelId);
       }
     }
   }
+}
+
+/**
+ * Full rescan: flush active sessions, check all milestones for everyone in voiceData,
+ * then recalc ranks. Used by the "Выдать роли и пересчитать" button.
+ */
+async function fullRescan(client, guildId) {
+  const guildData = getGuildVoiceData(guildId);
+  if (!guildData.enabled) return 0;
+
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) return 0;
+
+  const trackedIds = guildData.trackedChannelIds ?? [];
+  let awarded = 0;
+
+  for (const channelId of trackedIds) {
+    const members = guildData.members ?? {};
+
+    // Check everyone we have data for in this channel
+    for (const userId of Object.keys(members)) {
+      const before = getMemberChannelData(guildData, userId, channelId).lastMilestone;
+      await checkMilestone(client, guildId, userId, channelId);
+      const after = getMemberChannelData(guildData, userId, channelId).lastMilestone;
+      if (after > before) awarded++;
+    }
+
+    // Also check members currently in the channel who may have no data yet
+    const channel = guild.channels.cache.get(channelId);
+    if (channel?.isVoiceBased?.()) {
+      for (const member of channel.members.values()) {
+        if (member.user.bot || members[member.id]?.[channelId]) continue;
+        const data = getMemberChannelData(guildData, member.id, channelId);
+        if (!data.joinedAt) data.joinedAt = Date.now();
+        const before = data.lastMilestone;
+        await checkMilestone(client, guildId, member.id, channelId);
+        if (data.lastMilestone > before) awarded++;
+      }
+    }
+
+    await recalcRanks(client, guildId, channelId);
+  }
+
+  return awarded;
 }
 
 
@@ -555,6 +588,7 @@ module.exports = {
   checkActiveMilestones,
   checkMilestone,
   flushActiveSessions,
+  fullRescan,
   formatMs,
   getMilestoneColor,
   getChannelTop,

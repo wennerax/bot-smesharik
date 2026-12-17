@@ -31,6 +31,7 @@ const {
   getGuildVoiceData,
   recalcRanks,
   checkActiveMilestones,
+  fullRescan,
 } = require('./voice-time');
 const { addRows, addSeparator, addText, createPanel } = require('./ui');
 
@@ -241,7 +242,8 @@ ${enabled ? '**АВТОВЫДАЧА ВКЛЮЧЕНА**' : 'Выключена'}`
     const rows = [
       new ActionRowBuilder().addComponents(
         button('settings:voicetime-toggle', enabled ? 'Выключить отслеживание' : 'Включить отслеживание', enabled ? ButtonStyle.Danger : ButtonStyle.Success),
-        button('settings:voicetime-recalc', 'Пересчитать ранги сейчас', ButtonStyle.Primary),
+        button('settings:voicetime-award', '🏆 Выдать роли', ButtonStyle.Primary),
+        button('settings:voicetime-recalc', '🔄 Пересчитать ранги', ButtonStyle.Secondary),
         button('settings:home', '⌂ Главная'),
       ),
       new ActionRowBuilder().addComponents(
@@ -540,17 +542,24 @@ async function handleSettingsInteraction(interaction, context) {
       return showSettings(interaction, 'voicetime', context);
     }
 
+    if (customId === 'settings:voicetime-award') {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const awarded = await fullRescan(interaction.client, interaction.guildId);
+      return interaction.editReply(
+        awarded > 0
+          ? `✅ Готово! Выдано новых ролей: **${awarded}**. Ранги пересчитаны.`
+          : '✅ Готово! Новых рекордов нет — все роли актуальны.',
+      );
+    }
+
     if (customId === 'settings:voicetime-recalc') {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const vtData = getGuildVoiceData(interaction.guildId);
       const trackedIds = vtData.trackedChannelIds ?? [];
-      // First award any pending milestones for active sessions
-      await checkActiveMilestones(interaction.client);
-      // Then recalculate and rename ranks
       for (const channelId of trackedIds) {
         await recalcRanks(interaction.client, interaction.guildId, channelId);
       }
-      return interaction.editReply(`Роли выданы и ранги пересчитаны для ${trackedIds.length} канал(ов).`);
+      return interaction.editReply(`🔄 Ранги пересчитаны для ${trackedIds.length} канал(ов).`);
     }
   }
 
