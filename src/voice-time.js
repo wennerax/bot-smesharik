@@ -83,9 +83,47 @@ let voiceTimeInitialized = false;
 async function loadVoiceTime() {
   try {
     voiceData = JSON.parse(await fs.readFile(DATA_PATH, 'utf8'));
+    migrateLegacyData();
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     voiceData = {};
+  }
+}
+
+/**
+ * Migrate old per-member data format to per-channel format.
+ * Old: guildData.members[userId][channelId] = { totalMs, joinedAt, lastMilestone }
+ * New: guildData.channels[channelId] = { totalMs, activeAt, lastMilestone }
+ *
+ * Migration: sum up all member totalMs per channel to get channel totalMs.
+ * Take max lastMilestone across members as channel's lastMilestone.
+ */
+function migrateLegacyData() {
+  for (const guildData of Object.values(voiceData)) {
+    if (!guildData.members) continue;
+    guildData.channels ??= {};
+
+    for (const [userId, channels] of Object.entries(guildData.members)) {
+      for (const [channelId, memberData] of Object.entries(channels)) {
+        if (!memberData || typeof memberData !== 'object') continue;
+        const ch = guildData.channels[channelId] ??= {
+          totalMs: 0,
+          activeAt: null,
+          lastMilestone: 0,
+          milestoneAchievedAt: null,
+        };
+        // Sum individual times — not accurate but gives a floor
+        ch.totalMs += memberData.totalMs ?? 0;
+        if ((memberData.lastMilestone ?? 0) > ch.lastMilestone) {
+          ch.lastMilestone = memberData.lastMilestone;
+          ch.milestoneAchievedAt = memberData.milestoneAchievedAt ?? null;
+        }
+      }
+    }
+
+    // Keep members for reference but mark migration done
+    delete guildData.members;
+    console.log('[voice-time] Migrated legacy member data to channel model');
   }
 }
 
@@ -494,6 +532,20 @@ async function flushActiveSessions() {
 // Top & debug
 // ---------------------------------------------------------------------------
 
+/**
+ * Manually set channel accumulated time (admin command).
+ * hours can be fractional. Resets activeAt to now if channel is currently active.
+ */
+async function setChannelTime(client, guildId, channelId, hours) {
+  const guildData = getGuildVoiceData(guildId);
+  const ch = getChannelData(guildData, channelId);
+  ch.totalMs = Math.round(hours * 3_600_000);
+  // Keep activeAt if channel is currently active, just reset totalMs base
+  if (ch.activeAt) ch.activeAt = Date.now();
+  await saveVoiceTime();
+  return ch;
+}
+
 async function getChannelTop(client, guildId, channelId, limit = 10) {
   const guildData = getGuildVoiceData(guildId);
   const ch = guildData.channels?.[channelId];
@@ -544,6 +596,7 @@ module.exports = {
   loadVoiceTime,
   recalcRanks,
   saveVoiceTime,
+  setChannelTime,
   voiceData,
   toBoldDigits,
   extractChannelNumber,

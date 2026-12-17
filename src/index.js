@@ -33,6 +33,7 @@ const {
   getGuildVoiceData,
   initVoiceTime,
   saveVoiceTime,
+  setChannelTime,
 } = require('./voice-time');
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'config.json');
@@ -478,6 +479,16 @@ async function handleVoicetime(interaction) {
     const info = await debugChannel(interaction.client, interaction.guildId, channel.id);
     const text = `**Debug <#${channel.id}>**\n${info}`;
     return interaction.editReply(text.slice(0, 2000));
+  }
+
+  if (subcommand === 'settime') {
+    const channel = interaction.options.getChannel('channel');
+    const hours = interaction.options.getInteger('hours');
+    await setChannelTime(interaction.client, interaction.guildId, channel.id, hours);
+    return interaction.reply({
+      content: `✅ Время канала <#${channel.id}> установлено: **${hours} часов**. Теперь нажми «🏆 Выдать роли» в настройках.`,
+      flags: MessageFlags.Ephemeral,
+    });
   }
 }
 

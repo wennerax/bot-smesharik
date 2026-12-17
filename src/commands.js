@@ -147,9 +147,19 @@ const voicetimeCommand = new SlashCommandBuilder()
   )
   .addSubcommand((s) =>
     s.setName('debug')
-      .setDescription('Показать сырые данные по участникам канала')
+      .setDescription('Показать сырые данные по каналу')
       .addChannelOption((o) =>
         o.setName('channel').setDescription('Голосовой канал').setRequired(true),
+      ),
+  )
+  .addSubcommand((s) =>
+    s.setName('settime')
+      .setDescription('Вручную задать накопленное время канала (для коррекции)')
+      .addChannelOption((o) =>
+        o.setName('channel').setDescription('Голосовой канал').setRequired(true),
+      )
+      .addIntegerOption((o) =>
+        o.setName('hours').setDescription('Количество часов').setMinValue(0).setMaxValue(100000).setRequired(true),
       ),
   );
 
