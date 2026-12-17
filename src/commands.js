@@ -144,6 +144,13 @@ const voicetimeCommand = new SlashCommandBuilder()
       .addChannelOption((o) =>
         o.setName('channel').setDescription('Голосовой канал').setRequired(true),
       ),
+  )
+  .addSubcommand((s) =>
+    s.setName('debug')
+      .setDescription('Показать сырые данные по участникам канала')
+      .addChannelOption((o) =>
+        o.setName('channel').setDescription('Голосовой канал').setRequired(true),
+      ),
   );
 
 module.exports = [helpCommand, releasesCommand, verifyCommand, roleCommand, settingsCommand, voiceCommand, voicetimeCommand];

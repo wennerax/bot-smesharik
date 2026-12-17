@@ -26,6 +26,7 @@ const {
   startGithubReleaseWatcher,
 } = require('./github-releases');
 const {
+  debugChannel,
   flushActiveSessions,
   formatMs,
   getChannelTop,
@@ -469,6 +470,14 @@ async function handleVoicetime(interaction) {
     }
     const lines = top.map((entry, i) => `**#${i + 1}** <@${entry.userId}> — ${formatMs(entry.totalMs)}`);
     return interaction.editReply(`**Топ-10 по времени в <#${channel.id}>**\n${lines.join('\n')}`);
+  }
+
+  if (subcommand === 'debug') {
+    const channel = interaction.options.getChannel('channel');
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const info = await debugChannel(interaction.client, interaction.guildId, channel.id);
+    const text = `**Debug <#${channel.id}>**\n${info}`;
+    return interaction.editReply(text.slice(0, 2000));
   }
 }
 

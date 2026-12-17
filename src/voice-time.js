@@ -574,7 +574,34 @@ async function getChannelTop(client, guildId, channelId, limit = 10) {
   return entries.slice(0, limit);
 }
 
-/** Format milliseconds as "Xч Yм" */
+/**
+ * Debug info for a channel — shows totalMs, joinedAt, lastMilestone for all members.
+ */
+async function debugChannel(client, guildId, channelId) {
+  const guildData = getGuildVoiceData(guildId);
+  const members = guildData.members ?? {};
+  const now = Date.now();
+  const lines = [];
+
+  for (const [userId, channels] of Object.entries(members)) {
+    const ch = channels[channelId];
+    if (!ch) continue;
+    const sessionMs = ch.joinedAt ? now - ch.joinedAt : 0;
+    const effectiveMs = ch.totalMs + sessionMs;
+    const hours = (effectiveMs / 3_600_000).toFixed(2);
+    const savedHours = (ch.totalMs / 3_600_000).toFixed(2);
+    const sessionHours = (sessionMs / 3_600_000).toFixed(2);
+    const milestone = Math.floor(effectiveMs / 3_600_000 / 50) * 50;
+    lines.push(
+      `<@${userId}> — сохранено: **${savedHours}ч**, сессия: **${sessionHours}ч**, итого: **${hours}ч**` +
+      ` | lastMilestone: **${ch.lastMilestone}**, нужен: **${milestone}**, joinedAt: ${ch.joinedAt ? '✅' : '❌'}`,
+    );
+  }
+
+  return lines.length ? lines.join('\n') : 'Нет данных по этому каналу.';
+}
+
+
 function formatMs(ms) {
   const totalMinutes = Math.floor(ms / 60_000);
   const hours = Math.floor(totalMinutes / 60);
@@ -587,6 +614,7 @@ module.exports = {
   buildRoleName,
   checkActiveMilestones,
   checkMilestone,
+  debugChannel,
   flushActiveSessions,
   fullRescan,
   formatMs,
