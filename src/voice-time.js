@@ -383,12 +383,13 @@ async function handleVoiceStateUpdate(client, oldState, newState) {
     const data = getMemberChannelData(guildData, userId, newChannelId);
     if (!data.joinedAt) {
       data.joinedAt = Date.now();
-      // No save needed here — will save on leave
+      await saveVoiceTime();
     }
   } else if (isTracked && wasTracked && oldChannelId !== newChannelId) {
     // Moved from one tracked channel to another — always set a fresh joinedAt
     const data = getMemberChannelData(guildData, userId, newChannelId);
     data.joinedAt = Date.now();
+    await saveVoiceTime();
   }
 }
 
@@ -433,12 +434,55 @@ async function initVoiceTime(client) {
         console.error('[voice-time] voiceStateUpdate error:', error);
       });
     });
+
+    // Check active sessions every minute
+    const milestoneTimer = setInterval(() => {
+      void checkActiveMilestones(client).catch((error) => {
+        console.error('[voice-time] periodic milestone check error:', error);
+      });
+    }, 60 * 1000);
+    milestoneTimer.unref?.();
   }
 }
 
 /**
- * Save all active sessions (flush joinedAt into totalMs) for graceful shutdown.
+ * Check milestones for all members currently active in tracked channels.
+ * Called periodically so members who never leave still get their roles.
  */
+async function checkActiveMilestones(client) {
+  for (const [guildId, guildData] of Object.entries(voiceData)) {
+    if (!guildData.enabled) continue;
+    const trackedIds = new Set(guildData.trackedChannelIds ?? []);
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) continue;
+
+    for (const channelId of trackedIds) {
+      const channel = guild.channels.cache.get(channelId);
+      if (!channel?.isVoiceBased?.()) continue;
+
+      for (const member of channel.members.values()) {
+        if (member.user.bot) continue;
+        const data = getMemberChannelData(guildData, member.id, channelId);
+        // Temporarily compute totalMs including current session for milestone check
+        const now = Date.now();
+        const sessionMs = data.joinedAt ? now - data.joinedAt : 0;
+        const effectiveMs = data.totalMs + sessionMs;
+        const hoursTotal = effectiveMs / 3_600_000;
+        const milestone = Math.floor(hoursTotal / 50) * 50;
+        if (milestone > 0 && milestone > data.lastMilestone) {
+          // Flush current session into totalMs before checking
+          if (data.joinedAt) {
+            data.totalMs += now - data.joinedAt;
+            data.joinedAt = now; // reset session start to now
+          }
+          await checkMilestone(client, guildId, member.id, channelId);
+        }
+      }
+    }
+  }
+}
+
+
 async function flushActiveSessions() {
   const now = Date.now();
   for (const [guildId, guildData] of Object.entries(voiceData)) {
@@ -489,6 +533,7 @@ function formatMs(ms) {
 
 module.exports = {
   buildRoleName,
+  checkActiveMilestones,
   checkMilestone,
   flushActiveSessions,
   formatMs,
