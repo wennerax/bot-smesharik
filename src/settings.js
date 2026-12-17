@@ -269,7 +269,7 @@ ${enabled ? '**АВТОВЫДАЧА ВКЛЮЧЕНА**' : 'Выключена'}`
           label: guild.channels?.cache?.get(id)?.name ?? id,
           value: id,
         })));
-      rows.splice(2, 0, new ActionRowBuilder().addComponents(removeMenu));
+      rows.splice(3, 0, new ActionRowBuilder().addComponents(removeMenu));
     }
 
     return makePanel(
