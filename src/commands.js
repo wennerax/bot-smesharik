@@ -118,4 +118,32 @@ const voiceCommand = new SlashCommandBuilder()
       ),
   );
 
-module.exports = [helpCommand, releasesCommand, verifyCommand, roleCommand, settingsCommand, voiceCommand];
+const voicetimeCommand = new SlashCommandBuilder()
+  .setName('voicetime')
+  .setDescription('Управление отслеживанием времени в войс-каналах')
+  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+  .addSubcommand((s) => s.setName('enable').setDescription('Включить отслеживание времени'))
+  .addSubcommand((s) => s.setName('disable').setDescription('Выключить отслеживание времени'))
+  .addSubcommand((s) =>
+    s.setName('add')
+      .setDescription('Добавить канал в список отслеживаемых')
+      .addChannelOption((o) =>
+        o.setName('channel').setDescription('Голосовой канал').setRequired(true),
+      ),
+  )
+  .addSubcommand((s) =>
+    s.setName('remove')
+      .setDescription('Убрать канал из списка отслеживаемых')
+      .addChannelOption((o) =>
+        o.setName('channel').setDescription('Голосовой канал').setRequired(true),
+      ),
+  )
+  .addSubcommand((s) =>
+    s.setName('top')
+      .setDescription('Показать топ-10 по времени в канале')
+      .addChannelOption((o) =>
+        o.setName('channel').setDescription('Голосовой канал').setRequired(true),
+      ),
+  );
+
+module.exports = [helpCommand, releasesCommand, verifyCommand, roleCommand, settingsCommand, voiceCommand, voicetimeCommand];

@@ -25,6 +25,14 @@ const {
   postLatestGithubRelease,
   startGithubReleaseWatcher,
 } = require('./github-releases');
+const {
+  flushActiveSessions,
+  formatMs,
+  getChannelTop,
+  getGuildVoiceData,
+  initVoiceTime,
+  saveVoiceTime,
+} = require('./voice-time');
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'config.json');
 const PAGE_SIZE = 1000;
@@ -419,6 +427,51 @@ async function handleReleases(interaction) {
   return interaction.editReply('РќРµ СѓРґР°Р»РѕСЃСЊ РЅР°Р№С‚Рё РѕРїСѓР±Р»РёРєРѕРІР°РЅРЅС‹Р№ СЂРµР»РёР· РґР»СЏ РѕС‚РїСЂР°РІРєРё.');
 }
 
+async function handleVoicetime(interaction) {
+  const subcommand = interaction.options.getSubcommand();
+  const guildData = getGuildVoiceData(interaction.guildId);
+
+  if (subcommand === 'enable') {
+    guildData.enabled = true;
+    await saveVoiceTime();
+    return interaction.reply({ content: 'Отслеживание времени в войс-каналах включено.', flags: MessageFlags.Ephemeral });
+  }
+
+  if (subcommand === 'disable') {
+    guildData.enabled = false;
+    await saveVoiceTime();
+    return interaction.reply({ content: 'Отслеживание времени в войс-каналах выключено.', flags: MessageFlags.Ephemeral });
+  }
+
+  if (subcommand === 'add') {
+    const channel = interaction.options.getChannel('channel');
+    guildData.trackedChannelIds ??= [];
+    if (!guildData.trackedChannelIds.includes(channel.id)) {
+      guildData.trackedChannelIds.push(channel.id);
+      await saveVoiceTime();
+    }
+    return interaction.reply({ content: `Канал <#${channel.id}> добавлен в список отслеживаемых.`, flags: MessageFlags.Ephemeral });
+  }
+
+  if (subcommand === 'remove') {
+    const channel = interaction.options.getChannel('channel');
+    guildData.trackedChannelIds = (guildData.trackedChannelIds ?? []).filter((id) => id !== channel.id);
+    await saveVoiceTime();
+    return interaction.reply({ content: `Канал <#${channel.id}> удалён из списка отслеживаемых.`, flags: MessageFlags.Ephemeral });
+  }
+
+  if (subcommand === 'top') {
+    const channel = interaction.options.getChannel('channel');
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const top = await getChannelTop(interaction.client, interaction.guildId, channel.id, 10);
+    if (top.length === 0) {
+      return interaction.editReply(`Нет данных о времени в <#${channel.id}>.`);
+    }
+    const lines = top.map((entry, i) => `**#${i + 1}** <@${entry.userId}> — ${formatMs(entry.totalMs)}`);
+    return interaction.editReply(`**Топ-10 по времени в <#${channel.id}>**\n${lines.join('\n')}`);
+  }
+}
+
 async function handleInteraction(interaction) {
   if (!interaction.inGuild()) return;
   if (!isAdministrator(interaction)) {
@@ -450,6 +503,7 @@ async function handleInteraction(interaction) {
         config,
         checkForGithubReleases,
         postLatestGithubRelease,
+        saveVoiceTime,
       });
     }
     if (interaction.customId?.startsWith('settings:')) {
@@ -464,6 +518,7 @@ async function handleInteraction(interaction) {
         config,
         checkForGithubReleases,
         postLatestGithubRelease,
+        saveVoiceTime,
       });
     }
     if (!interaction.isChatInputCommand()) return;
@@ -500,6 +555,7 @@ async function handleInteraction(interaction) {
     }
     if (interaction.commandName === 'verify') await handleVerify(interaction);
     if (interaction.commandName === 'role') await handleRole(interaction);
+    if (interaction.commandName === 'voicetime') await handleVoicetime(interaction);
   } catch (error) {
     console.error(`Interaction ${interaction.commandName ?? interaction.customId} failed:`, error);
     await replyError(interaction, 'РќРµ СѓРґР°Р»РѕСЃСЊ РІС‹РїРѕР»РЅРёС‚СЊ РєРѕРјР°РЅРґСѓ. РџСЂРѕРІРµСЂСЊС‚Рµ РїСЂР°РІР° Р±РѕС‚Р° Рё РёРµСЂР°СЂС…РёСЋ СЂРѕР»РµР№.');
@@ -646,6 +702,7 @@ async function main() {
     }
     void runServiceRoleSweep(client);
     startGithubReleaseWatcher(client, config, saveConfig, targetGuildId);
+    void initVoiceTime(client).catch((error) => console.error('[voice-time] Init failed:', error));
     const sweepTimer = setInterval(() => void runServiceRoleSweep(client), SERVICE_SCAN_INTERVAL);
     sweepTimer.unref?.();
   });
@@ -728,3 +785,17 @@ main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
+
+async function gracefulShutdown(signal) {
+  console.log(`[shutdown] Received ${signal}, saving voice time data...`);
+  try {
+    await flushActiveSessions();
+    console.log('[shutdown] Voice time data saved.');
+  } catch (error) {
+    console.error('[shutdown] Failed to save voice time data:', error.message);
+  }
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => void gracefulShutdown('SIGINT'));

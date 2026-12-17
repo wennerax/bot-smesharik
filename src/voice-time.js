@@ -1,0 +1,498 @@
+'use strict';
+
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { EmbedBuilder } = require('discord.js');
+
+const DATA_PATH = path.join(__dirname, '..', 'data', 'voice-time.json');
+
+// Bold unicode digits: 0-9
+const BOLD_DIGITS = ['𝟬', '𝟭', '𝟮', '𝟯', '𝟰', '𝟱', '𝟲', '𝟳', '𝟴', '𝟵'];
+
+// Bold unicode letters for "BAR"
+const BOLD_BAR = '𝗕𝗔𝗥';
+
+/** Convert an ASCII digit string to bold unicode digits */
+function toBoldDigits(str) {
+  return String(str).split('').map((ch) => {
+    const d = Number(ch);
+    return ch >= '0' && ch <= '9' ? BOLD_DIGITS[d] : ch;
+  }).join('');
+}
+
+/** Extract the numeric part from a voice channel name, e.g. "[⚡] 〔🍺〕・Бар 351" → "351" */
+function extractChannelNumber(channelName) {
+  const match = channelName.match(/(\d+)/);
+  return match ? match[1] : null;
+}
+
+/** Format a date as dd.mm.yyyy */
+function formatDate(ts) {
+  const d = new Date(ts);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}.${mm}.${yyyy}`;
+}
+
+/** Format a date+time as dd.mm.yyyy HH:MM */
+function formatDateTime(ts) {
+  const d = new Date(ts);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  const HH = String(d.getHours()).padStart(2, '0');
+  const MM = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}.${mm}.${yyyy} ${HH}:${MM}`;
+}
+
+/**
+ * Build the role name according to the template:
+ * [🏆] 🥇WR [𝗕𝗔𝗥 {boldChannelNum}] {milestone} часов / {date} | #{rank}
+ */
+function buildRoleName(channelNumber, milestone, rank, achievedAt) {
+  const boldNum = toBoldDigits(channelNumber);
+  const date = formatDate(achievedAt);
+  return `[🏆] 🥇WR [${BOLD_BAR} ${boldNum}] ${milestone} часов / ${date} | #${rank}`;
+}
+
+/** Map a milestone threshold to a role color */
+function getMilestoneColor(milestone) {
+  if (milestone <= 50) return 0xCD7F32;
+  if (milestone <= 100) return 0xA0A0A0;
+  if (milestone <= 150) return 0xFFD700;
+  if (milestone <= 200) return 0x00CED1;
+  if (milestone <= 250) return 0x9B59B6;
+  if (milestone <= 300) return 0xE74C3C;
+  if (milestone <= 350) return 0xFF69B4;
+  return 0xFFFFFF;
+}
+
+// In-memory data: { [guildId]: { enabled, trackedChannelIds, notificationChannelId, members } }
+let voiceData = {};
+let dataWrite = Promise.resolve();
+
+async function loadVoiceTime() {
+  try {
+    voiceData = JSON.parse(await fs.readFile(DATA_PATH, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    voiceData = {};
+  }
+}
+
+function saveVoiceTime() {
+  dataWrite = dataWrite.then(async () => {
+    await fs.mkdir(path.dirname(DATA_PATH), { recursive: true });
+    await fs.writeFile(DATA_PATH, `${JSON.stringify(voiceData, null, 2)}\n`, 'utf8');
+  });
+  return dataWrite;
+}
+
+function getGuildVoiceData(guildId) {
+  voiceData[guildId] ??= {
+    enabled: false,
+    trackedChannelIds: [],
+    notificationChannelId: null,
+    members: {},
+  };
+  return voiceData[guildId];
+}
+
+function getMemberChannelData(guildData, userId, channelId) {
+  guildData.members ??= {};
+  guildData.members[userId] ??= {};
+  guildData.members[userId][channelId] ??= {
+    totalMs: 0,
+    joinedAt: null,
+    lastMilestone: 0,
+    milestoneAchievedAt: null,
+  };
+  return guildData.members[userId][channelId];
+}
+
+/** Pause for ms milliseconds (for rate limiting) */
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Rank all members in a channel by totalMs descending.
+ * Returns a Map: userId → rank (1 = most time)
+ */
+function computeRanks(guildData, channelId) {
+  const members = guildData.members ?? {};
+  const entries = [];
+  for (const [userId, channels] of Object.entries(members)) {
+    const ch = channels[channelId];
+    if (!ch || ch.totalMs <= 0) continue;
+    entries.push({ userId, totalMs: ch.totalMs });
+  }
+  entries.sort((a, b) => b.totalMs - a.totalMs);
+  const ranks = new Map();
+  for (let i = 0; i < entries.length; i++) {
+    ranks.set(entries[i].userId, i + 1);
+  }
+  return ranks;
+}
+
+/**
+ * Recalculate and rename all milestone roles for a channel.
+ * Groups members by lastMilestone and renames each group's shared role.
+ */
+async function recalcRanks(client, guildId, channelId) {
+  const guildData = getGuildVoiceData(guildId);
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) return;
+
+  const channel = guild.channels.cache.get(channelId);
+  const channelNumber = channel ? extractChannelNumber(channel.name) : channelId;
+  if (!channelNumber) return;
+
+  const members = guildData.members ?? {};
+  const ranks = computeRanks(guildData, channelId);
+
+  // Group members by lastMilestone
+  const groups = new Map(); // milestone → [userId]
+  for (const [userId, channels] of Object.entries(members)) {
+    const ch = channels[channelId];
+    if (!ch || ch.lastMilestone <= 0) continue;
+    const group = groups.get(ch.lastMilestone) ?? [];
+    group.push(userId);
+    groups.set(ch.lastMilestone, group);
+  }
+
+  for (const [milestone, userIds] of groups.entries()) {
+    // Find rank for this group: take min rank among members with this milestone
+    let groupRank = Infinity;
+    for (const userId of userIds) {
+      const r = ranks.get(userId);
+      if (r !== undefined && r < groupRank) groupRank = r;
+    }
+    if (!Number.isFinite(groupRank)) continue;
+
+    // Find the first member's achievedAt for date in role name
+    // Use the earliest milestoneAchievedAt in the group
+    let earliestAchievedAt = null;
+    for (const userId of userIds) {
+      const ch = members[userId]?.[channelId];
+      if (!ch) continue;
+      if (earliestAchievedAt === null || (ch.milestoneAchievedAt && ch.milestoneAchievedAt < earliestAchievedAt)) {
+        earliestAchievedAt = ch.milestoneAchievedAt;
+      }
+    }
+    if (!earliestAchievedAt) earliestAchievedAt = Date.now();
+
+    const newName = buildRoleName(channelNumber, milestone, groupRank, earliestAchievedAt);
+    const color = getMilestoneColor(milestone);
+
+    // Find an existing role with a name matching this channel+milestone pattern
+    // We look for any member in the group who has such a role
+    let existingRole = null;
+    for (const userId of userIds) {
+      const member = guild.members.cache.get(userId);
+      if (!member) continue;
+      for (const role of member.roles.cache.values()) {
+        if (isVoiceTimeRole(role.name, channelNumber, milestone)) {
+          existingRole = role;
+          break;
+        }
+      }
+      if (existingRole) break;
+    }
+
+    if (!existingRole) continue;
+    if (existingRole.name === newName) continue;
+
+    try {
+      await existingRole.edit({ name: newName, color });
+    } catch (error) {
+      console.warn(`[voice-time] Could not rename role ${existingRole.id} to "${newName}":`, error.message);
+    }
+    await sleep(500);
+  }
+}
+
+/**
+ * Check if a role name belongs to voice-time tracking for a given channel+milestone.
+ * Pattern: starts with "[🏆] 🥇WR [𝗕𝗔𝗥 {boldChannelNum}]" and contains "{milestone} часов"
+ */
+function isVoiceTimeRole(roleName, channelNumber, milestone) {
+  const boldNum = toBoldDigits(channelNumber);
+  return roleName.startsWith(`[🏆] 🥇WR [${BOLD_BAR} ${boldNum}]`)
+    && roleName.includes(`${milestone} часов`);
+}
+
+/**
+ * Find the existing voice-time milestone role for a user in a channel at a given milestone.
+ */
+function findExistingMilestoneRole(member, channelNumber, milestone) {
+  for (const role of member.roles.cache.values()) {
+    if (isVoiceTimeRole(role.name, channelNumber, milestone)) {
+      return role;
+    }
+  }
+  return null;
+}
+
+/**
+ * Find any voice-time role for a user in a channel (any milestone).
+ * Used to find the old role when upgrading to a new milestone.
+ */
+function findOldMilestoneRole(member, channelNumber) {
+  const boldNum = toBoldDigits(channelNumber);
+  const prefix = `[🏆] 🥇WR [${BOLD_BAR} ${boldNum}]`;
+  for (const role of member.roles.cache.values()) {
+    if (role.name.startsWith(prefix)) {
+      return role;
+    }
+  }
+  return null;
+}
+
+/**
+ * Check if a milestone was reached and assign the role.
+ */
+async function checkMilestone(client, guildId, userId, channelId) {
+  const guildData = getGuildVoiceData(guildId);
+  const memberData = getMemberChannelData(guildData, userId, channelId);
+
+  const hoursTotal = memberData.totalMs / 3_600_000;
+  const milestone = Math.floor(hoursTotal / 50) * 50;
+
+  if (milestone === 0 || milestone <= memberData.lastMilestone) return;
+
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) return;
+
+  const member = await guild.members.fetch(userId).catch(() => null);
+  if (!member || member.user.bot) return;
+
+  const channel = guild.channels.cache.get(channelId);
+  if (!channel) return;
+  const channelNumber = extractChannelNumber(channel.name);
+  if (!channelNumber) return;
+
+  // Compute rank
+  const ranks = computeRanks(guildData, channelId);
+  const rank = ranks.get(userId) ?? 1;
+
+  const achievedAt = Date.now();
+  const roleName = buildRoleName(channelNumber, milestone, rank, achievedAt);
+  const color = getMilestoneColor(milestone);
+
+  // Create new role
+  let newRole;
+  try {
+    newRole = await guild.roles.create({ name: roleName, color, reason: 'Voice time milestone' });
+  } catch (error) {
+    console.warn(`[voice-time] Could not create role "${roleName}":`, error.message);
+    return;
+  }
+
+  // Remove old milestone role if any
+  const oldRole = findOldMilestoneRole(member, channelNumber);
+  if (oldRole && oldRole.id !== newRole.id) {
+    try {
+      await member.roles.remove(oldRole, 'Upgrading voice time milestone role');
+      await oldRole.delete('Voice time milestone upgraded');
+    } catch (error) {
+      console.warn(`[voice-time] Could not remove old role ${oldRole.id}:`, error.message);
+    }
+  }
+
+  // Assign new role
+  try {
+    await member.roles.add(newRole, 'Voice time milestone achieved');
+  } catch (error) {
+    console.warn(`[voice-time] Could not assign role ${newRole.id} to ${userId}:`, error.message);
+    try { await newRole.delete('Failed to assign'); } catch {}
+    return;
+  }
+
+  // Update data
+  memberData.lastMilestone = milestone;
+  memberData.milestoneAchievedAt = achievedAt;
+  await saveVoiceTime();
+
+  // Send notification
+  const notifChannelId = guildData.notificationChannelId;
+  if (notifChannelId) {
+    try {
+      const notifChannel = await client.channels.fetch(notifChannelId).catch(() => null);
+      if (notifChannel) {
+        const embed = new EmbedBuilder()
+          .setColor(color)
+          .setTitle(`🏆 Новый рекорд в Баре ${channelNumber}!`)
+          .setDescription(
+            `<@${userId}> достиг **${milestone} часов** в <#${channelId}>!\n\n🎉 Поздравляем <@${userId}>! Выдана роль ${newRole}`,
+          )
+          .setFooter({ text: formatDateTime(achievedAt) });
+        await notifChannel.send({ embeds: [embed] });
+      }
+    } catch (error) {
+      console.warn(`[voice-time] Could not send notification:`, error.message);
+    }
+  }
+
+  // Recalculate all ranks for this channel
+  await recalcRanks(client, guildId, channelId);
+}
+
+/**
+ * Handle a voiceStateUpdate event.
+ */
+async function handleVoiceStateUpdate(client, oldState, newState) {
+  const guildId = (oldState.guild ?? newState.guild)?.id;
+  if (!guildId) return;
+
+  const guildData = getGuildVoiceData(guildId);
+  if (!guildData.enabled) return;
+
+  const member = newState.member ?? oldState.member;
+  if (!member || member.user.bot) return;
+
+  const userId = member.id;
+  const trackedIds = new Set(guildData.trackedChannelIds ?? []);
+
+  const oldChannelId = oldState.channelId;
+  const newChannelId = newState.channelId;
+
+  const wasTracked = oldChannelId && trackedIds.has(oldChannelId);
+  const isTracked = newChannelId && trackedIds.has(newChannelId);
+
+  // Handle leaving tracked channel
+  if (wasTracked) {
+    const data = getMemberChannelData(guildData, userId, oldChannelId);
+    if (data.joinedAt) {
+      data.totalMs += Date.now() - data.joinedAt;
+      data.joinedAt = null;
+      await saveVoiceTime();
+      await checkMilestone(client, guildId, userId, oldChannelId);
+    }
+  }
+
+  // Handle entering tracked channel
+  if (isTracked && !wasTracked) {
+    const data = getMemberChannelData(guildData, userId, newChannelId);
+    if (!data.joinedAt) {
+      data.joinedAt = Date.now();
+      // No save needed here — will save on leave
+    }
+  } else if (isTracked && wasTracked && oldChannelId !== newChannelId) {
+    // Moved from one tracked channel to another
+    const data = getMemberChannelData(guildData, userId, newChannelId);
+    if (!data.joinedAt) {
+      data.joinedAt = Date.now();
+    }
+  }
+}
+
+/**
+ * Restore joinedAt for all members already in tracked channels at startup.
+ */
+async function restoreActiveSessions(client, guildId) {
+  const guildData = getGuildVoiceData(guildId);
+  if (!guildData.enabled) return;
+
+  const trackedIds = new Set(guildData.trackedChannelIds ?? []);
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) return;
+
+  for (const channel of guild.channels.cache.values()) {
+    if (!channel.isVoiceBased?.() || !trackedIds.has(channel.id)) continue;
+    for (const member of channel.members.values()) {
+      if (member.user.bot) continue;
+      const data = getMemberChannelData(guildData, member.id, channel.id);
+      if (!data.joinedAt) {
+        data.joinedAt = Date.now();
+      }
+    }
+  }
+}
+
+/**
+ * Initialize the voice time module: load data and restore sessions.
+ */
+async function initVoiceTime(client) {
+  await loadVoiceTime();
+
+  for (const guild of client.guilds.cache.values()) {
+    await restoreActiveSessions(client, guild.id);
+  }
+
+  // Set up voiceStateUpdate handler
+  client.on('voiceStateUpdate', (oldState, newState) => {
+    void handleVoiceStateUpdate(client, oldState, newState).catch((error) => {
+      console.error('[voice-time] voiceStateUpdate error:', error);
+    });
+  });
+}
+
+/**
+ * Save all active sessions (flush joinedAt into totalMs) for graceful shutdown.
+ */
+async function flushActiveSessions() {
+  const now = Date.now();
+  for (const [guildId, guildData] of Object.entries(voiceData)) {
+    if (!guildData.enabled) continue;
+    for (const [userId, channels] of Object.entries(guildData.members ?? {})) {
+      for (const [channelId, data] of Object.entries(channels)) {
+        if (data.joinedAt) {
+          data.totalMs += now - data.joinedAt;
+          data.joinedAt = null;
+        }
+      }
+    }
+  }
+  await saveVoiceTime();
+}
+
+/**
+ * Handle `/voicetime top` for a channel — returns top-10 by totalMs.
+ */
+async function getChannelTop(client, guildId, channelId, limit = 10) {
+  const guildData = getGuildVoiceData(guildId);
+  const members = guildData.members ?? {};
+
+  const now = Date.now();
+  const entries = [];
+
+  for (const [userId, channels] of Object.entries(members)) {
+    const ch = channels[channelId];
+    if (!ch) continue;
+    let totalMs = ch.totalMs;
+    if (ch.joinedAt) totalMs += now - ch.joinedAt;
+    if (totalMs <= 0) continue;
+    entries.push({ userId, totalMs });
+  }
+
+  entries.sort((a, b) => b.totalMs - a.totalMs);
+  return entries.slice(0, limit);
+}
+
+/** Format milliseconds as "Xч Yм" */
+function formatMs(ms) {
+  const totalMinutes = Math.floor(ms / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0) return `${hours}ч ${minutes}м`;
+  return `${minutes}м`;
+}
+
+module.exports = {
+  buildRoleName,
+  checkMilestone,
+  flushActiveSessions,
+  formatMs,
+  getMilestoneColor,
+  getChannelTop,
+  getGuildVoiceData,
+  initVoiceTime,
+  loadVoiceTime,
+  recalcRanks,
+  saveVoiceTime,
+  voiceData,
+  toBoldDigits,
+  extractChannelNumber,
+};

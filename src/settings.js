@@ -27,6 +27,10 @@ const {
   formatTenure,
   normalizeMilestone,
 } = require('./tenure');
+const {
+  getGuildVoiceData,
+  recalcRanks,
+} = require('./voice-time');
 const { addRows, addSeparator, addText, createPanel } = require('./ui');
 
 const MAX_SERVICE_MILESTONES = 25;
@@ -223,7 +227,70 @@ ${enabled ? '**АВТОВЫДАЧА ВКЛЮЧЕНА**' : 'Выключена'}`
     return githubView(guild, settings);
   }
 
+  if (section === 'voicetime') {
+    const vtData = getGuildVoiceData(guild.id);
+    const enabled = Boolean(vtData.enabled);
+    const trackedIds = vtData.trackedChannelIds ?? [];
+    const notifId = vtData.notificationChannelId;
+
+    const channelLines = trackedIds.length
+      ? trackedIds.map((id) => `<#${id}>`).join('\n')
+      : 'Нет отслеживаемых каналов';
+
+    const rows = [
+      new ActionRowBuilder().addComponents(
+        button('settings:voicetime-toggle', enabled ? 'Выключить отслеживание' : 'Включить отслеживание', enabled ? ButtonStyle.Danger : ButtonStyle.Success),
+        button('settings:voicetime-recalc', 'Пересчитать ранги сейчас', ButtonStyle.Primary),
+        button('settings:home', '⌂ Главная'),
+      ),
+      new ActionRowBuilder().addComponents(
+        new ChannelSelectMenuBuilder()
+          .setCustomId('settings:voicetime-add-channel')
+          .setPlaceholder('+ Добавить канал для отслеживания')
+          .setChannelTypes(ChannelType.GuildVoice, ChannelType.GuildStageVoice)
+          .setMinValues(1)
+          .setMaxValues(1),
+      ),
+      new ActionRowBuilder().addComponents(
+        new ChannelSelectMenuBuilder()
+          .setCustomId('settings:voicetime-notif-channel')
+          .setPlaceholder('Канал для уведомлений (только текстовые)')
+          .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+          .setMinValues(1)
+          .setMaxValues(1),
+      ),
+    ];
+
+    if (trackedIds.length > 0) {
+      const removeMenu = new StringSelectMenuBuilder()
+        .setCustomId('settings:voicetime-remove-channel')
+        .setPlaceholder('Удалить канал из отслеживаемых')
+        .addOptions(trackedIds.slice(0, 25).map((id) => ({
+          label: guild.channels?.cache?.get(id)?.name ?? id,
+          value: id,
+        })));
+      rows.splice(2, 0, new ActionRowBuilder().addComponents(removeMenu));
+    }
+
+    return makePanel(
+      guild,
+      'ВРЕМЯ В ВОЙСЕ',
+      `**Отслеживание времени в каналах**
+Статус: ${enabled ? '**ВКЛЮЧЕНО**' : 'выключено'}
+
+**Отслеживаемые каналы**
+${channelLines}
+
+**Канал для уведомлений**
+${notifId ? `<#${notifId}>` : 'Не выбран — уведомления отключены'}`,
+      rows,
+    );
+  }
+
   const serviceCount = (settings.serviceRoles ?? []).length;
+  const vtData = getGuildVoiceData(guild.id);
+  const vtEnabled = Boolean(vtData.enabled);
+  const vtChannelCount = (vtData.trackedChannelIds ?? []).length;
   return makePanel(
     guild,
     'ЦЕНТР УПРАВЛЕНИЯ',
@@ -232,12 +299,14 @@ ${enabled ? '**АВТОВЫДАЧА ВКЛЮЧЕНА**' : 'Выключена'}`
 
 🛡️ Авторазрешение новичкам: ${settings.verifyNewMembers ? 'включено' : 'выключено'}
 🎖️ Роль новичкам: ${roleLabel(guild, settings.autoRoleId)}
-⏳ Ступеней выслуги: **${serviceCount}**`,
+⏳ Ступеней выслуги: **${serviceCount}**
+🎙️ Время в войсе: ${vtEnabled ? `включено (каналов: ${vtChannelCount})` : 'выключено'}`,
     [new ActionRowBuilder().addComponents(
       button('settings:open:verify', 'Подтверждение'),
       button('settings:open:roles', 'Автовыдача роли'),
       button('settings:open:service', 'Выслуга'),
       button('settings:open:github', 'Релизы GitHub'),
+      button('settings:open:voicetime', 'Время в войсе'),
     )],
   );
 }
@@ -265,6 +334,7 @@ async function handleSettingsInteraction(interaction, context) {
     if (customId === 'settings:open:roles') return showSettings(interaction, 'roles', context);
     if (customId === 'settings:open:service') return showSettings(interaction, 'service', context);
     if (customId === 'settings:open:github') return showSettings(interaction, 'github', context);
+    if (customId === 'settings:open:voicetime') return showSettings(interaction, 'voicetime', context);
 
     if (customId === 'settings:github-source-add' || customId === 'settings:github-source-edit') {
       const editing = customId === 'settings:github-source-edit';
@@ -461,6 +531,23 @@ async function handleSettingsInteraction(interaction, context) {
       }
       return context.requestBulkConfirmation(interaction, role);
     }
+
+    if (customId === 'settings:voicetime-toggle') {
+      const vtData = getGuildVoiceData(interaction.guildId);
+      vtData.enabled = !vtData.enabled;
+      await context.saveVoiceTime();
+      return showSettings(interaction, 'voicetime', context);
+    }
+
+    if (customId === 'settings:voicetime-recalc') {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const vtData = getGuildVoiceData(interaction.guildId);
+      const trackedIds = vtData.trackedChannelIds ?? [];
+      for (const channelId of trackedIds) {
+        await recalcRanks(interaction.client, interaction.guildId, channelId);
+      }
+      return interaction.editReply(`Ранги пересчитаны для ${trackedIds.length} канал(ов).`);
+    }
   }
 
   if (interaction.isRoleSelectMenu()) {
@@ -517,6 +604,31 @@ async function handleSettingsInteraction(interaction, context) {
     source.channelId = interaction.values[0];
     await context.saveConfig();
     return showSettings(interaction, 'github', context);
+  }
+
+  if (interaction.isChannelSelectMenu() && customId === 'settings:voicetime-add-channel') {
+    const vtData = getGuildVoiceData(interaction.guildId);
+    vtData.trackedChannelIds ??= [];
+    const channelId = interaction.values[0];
+    if (!vtData.trackedChannelIds.includes(channelId)) {
+      vtData.trackedChannelIds.push(channelId);
+    }
+    await context.saveVoiceTime();
+    return showSettings(interaction, 'voicetime', context);
+  }
+
+  if (interaction.isChannelSelectMenu() && customId === 'settings:voicetime-notif-channel') {
+    const vtData = getGuildVoiceData(interaction.guildId);
+    vtData.notificationChannelId = interaction.values[0];
+    await context.saveVoiceTime();
+    return showSettings(interaction, 'voicetime', context);
+  }
+
+  if (interaction.isStringSelectMenu() && customId === 'settings:voicetime-remove-channel') {
+    const vtData = getGuildVoiceData(interaction.guildId);
+    vtData.trackedChannelIds = (vtData.trackedChannelIds ?? []).filter((id) => id !== interaction.values[0]);
+    await context.saveVoiceTime();
+    return showSettings(interaction, 'voicetime', context);
   }
 
   if (interaction.isUserSelectMenu()) {
