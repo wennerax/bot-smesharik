@@ -288,6 +288,9 @@ async function checkChannelMilestone(client, guildId, channelId) {
     }
   }
 
+  // Update voice channel name with the new world record (WR)
+  await updateChannelName(channel, milestone);
+
   // Recalculate ranks for all channels (since a new milestone appeared)
   await recalcAllRanks(client, guildId);
 
@@ -311,6 +314,23 @@ async function checkChannelMilestone(client, guildId, channelId) {
   } catch (error) {
     console.warn('[voice-time] Could not send notification:', error.message);
   }
+}
+
+/** Update voice channel name: replace 🏆WR: X h with new milestone, or append if missing */
+function updateChannelName(channel, milestone) {
+  if (!channel?.isVoiceBased?.()) return Promise.resolve();
+  const name = channel.name;
+  const wrPattern = /🏆WR:\s*\d+\s*h/gi;
+  let newName;
+  if (wrPattern.test(name)) {
+    newName = name.replace(wrPattern, `🏆WR: ${milestone} h`);
+  } else {
+    newName = `${name} |🏆WR: ${milestone} h`;
+  }
+  if (newName === name) return Promise.resolve();
+  return channel.setName(newName, 'Voice time milestone WR update').catch((error) => {
+    console.warn(`[voice-time] Could not rename channel ${channel.id} to "${newName}":`, error.message);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -597,6 +617,7 @@ module.exports = {
   recalcRanks,
   saveVoiceTime,
   setChannelTime,
+  updateChannelName,
   voiceData,
   toBoldDigits,
   extractChannelNumber,
