@@ -1,0 +1,144 @@
+'use strict';
+
+const { describe, it, before, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  buildRoleName,
+  extractChannelNumber,
+  getMilestoneColor,
+  isVoiceTimeRole,
+  toBoldDigits,
+  formatMs,
+} = require('../src/voice-time');
+
+// isVoiceTimeRole is not exported yet — we'll test via buildRoleName round-trip
+// and the exported helpers. We test the internal logic indirectly.
+
+describe('voice-time: extractChannelNumber', () => {
+  it('извлекает число из названия канала с эмодзи и текстом', () => {
+    assert.equal(extractChannelNumber('〔🍺〕・Бар 351'), '351');
+    assert.equal(extractChannelNumber('[⚡] 〔🍺〕・Бар 428'), '428');
+    assert.equal(extractChannelNumber('Бар 92'), '92');
+    assert.equal(extractChannelNumber('〔🍺〕・Бар 164 |🏆WR: 50 h | #-'), '164');
+  });
+
+  it('возвращает null если числа нет', () => {
+    assert.equal(extractChannelNumber('Общий'), null);
+    assert.equal(extractChannelNumber(''), null);
+  });
+});
+
+describe('voice-time: toBoldDigits', () => {
+  it('переводит цифры в unicode bold', () => {
+    assert.equal(toBoldDigits('351'), '𝟯𝟱𝟭');
+    assert.equal(toBoldDigits('0'), '𝟬');
+    assert.equal(toBoldDigits('1000'), '𝟭𝟬𝟬𝟬');
+  });
+
+  it('не трогает нецифровые символы', () => {
+    assert.equal(toBoldDigits('BAR'), 'BAR');
+    assert.equal(toBoldDigits('50h'), '𝟱𝟬h');
+  });
+});
+
+describe('voice-time: buildRoleName', () => {
+  it('строит название по шаблону', () => {
+    const name = buildRoleName('351', 800, 1, new Date('2026-12-08').getTime());
+    assert.ok(name.startsWith('[🏆] 🥇WR [𝗕𝗔𝗥 𝟯𝟱𝟭]'), `неожиданное начало: ${name}`);
+    assert.ok(name.includes('800 часов'), `нет часов: ${name}`);
+    assert.ok(name.includes('08.12.2026'), `нет даты: ${name}`);
+    assert.ok(name.includes('| #1'), `нет ранга: ${name}`);
+  });
+
+  it('использует жирные цифры в номере бара', () => {
+    const name = buildRoleName('428', 50, 3, Date.now());
+    assert.ok(name.includes('𝟰𝟮𝟴'), `нет жирных цифр: ${name}`);
+  });
+
+  it('разные ранги отражаются в названии', () => {
+    const ts = Date.now();
+    const r1 = buildRoleName('94', 100, 1, ts);
+    const r5 = buildRoleName('94', 100, 5, ts);
+    assert.ok(r1.includes('| #1'));
+    assert.ok(r5.includes('| #5'));
+    assert.notEqual(r1, r5);
+  });
+});
+
+describe('voice-time: getMilestoneColor', () => {
+  it('50ч → бронза', () => assert.equal(getMilestoneColor(50), 0xCD7F32));
+  it('100ч → серебро', () => assert.equal(getMilestoneColor(100), 0xA0A0A0));
+  it('150ч → золото', () => assert.equal(getMilestoneColor(150), 0xFFD700));
+  it('200ч → бирюза', () => assert.equal(getMilestoneColor(200), 0x00CED1));
+  it('250ч → фиолет', () => assert.equal(getMilestoneColor(250), 0x9B59B6));
+  it('300ч → красный', () => assert.equal(getMilestoneColor(300), 0xE74C3C));
+  it('350ч → розовый', () => assert.equal(getMilestoneColor(350), 0xFF69B4));
+  it('400ч+ → белый/платина', () => {
+    assert.equal(getMilestoneColor(400), 0xFFFFFF);
+    assert.equal(getMilestoneColor(999), 0xFFFFFF);
+  });
+});
+
+describe('voice-time: isVoiceTimeRole', () => {
+  it('распознаёт новый формат', () => {
+    const name = buildRoleName('351', 800, 1, Date.now());
+    assert.equal(isVoiceTimeRole(name, '351', 800), true);
+  });
+
+  it('не путает каналы', () => {
+    const name = buildRoleName('351', 800, 1, Date.now());
+    assert.equal(isVoiceTimeRole(name, '428', 800), false);
+  });
+
+  it('не путает пороги', () => {
+    const name = buildRoleName('351', 800, 1, Date.now());
+    assert.equal(isVoiceTimeRole(name, '351', 50), false);
+  });
+
+  it('распознаёт legacy-формат', () => {
+    assert.equal(isVoiceTimeRole('[🏆] 🥉 WR [BAR 351] 800 часов / 08.12.2026 | #1', '351', 800), true);
+    assert.equal(isVoiceTimeRole('[🏆] 🥉 WR [BAR 94] 100 часов / 01.01.2026 | #5', '94', 100), true);
+  });
+
+  it('не срабатывает на случайные роли', () => {
+    assert.equal(isVoiceTimeRole('Администратор', '351', 800), false);
+    assert.equal(isVoiceTimeRole('SM4R', '94', 100), false);
+  });
+});
+
+describe('voice-time: formatMs', () => {
+  it('форматирует часы и минуты', () => {
+    assert.equal(formatMs(3_661_000), '1ч 1м');
+    assert.equal(formatMs(3_600_000), '1ч 0м');
+    assert.equal(formatMs(100 * 3_600_000), '100ч 0м');
+  });
+
+  it('показывает только минуты если меньше часа', () => {
+    assert.equal(formatMs(30 * 60_000), '30м');
+    assert.equal(formatMs(59 * 60_000), '59м');
+  });
+
+  it('округляет вниз до минут', () => {
+    // 3_600_000 - 1 = 59м 59с → 59м (меньше часа)
+    assert.equal(formatMs(3_600_000 - 1), '59м');
+    // 2 * 3_600_000 - 1 = 1ч 59м 59с → 1ч 59м
+    assert.equal(formatMs(2 * 3_600_000 - 1), '1ч 59м');
+  });
+});
+
+describe('voice-time: milestone порог', () => {
+  it('порог кратен 50', () => {
+    const cases = [
+      [0, 0], [49 * 3600000, 0], [50 * 3600000, 50],
+      [99 * 3600000, 50], [100 * 3600000, 100],
+      [149 * 3600000, 100], [150 * 3600000, 150],
+      [800 * 3600000, 800],
+    ];
+    for (const [ms, expected] of cases) {
+      const hours = ms / 3_600_000;
+      const milestone = Math.floor(hours / 50) * 50;
+      assert.equal(milestone, expected, `${hours}ч → ожидалось ${expected}, получено ${milestone}`);
+    }
+  });
+});

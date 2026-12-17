@@ -192,8 +192,7 @@ async function recalcRanks(client, guildId, channelId) {
     const newName = buildRoleName(channelNumber, milestone, groupRank, earliestAchievedAt);
     const color = getMilestoneColor(milestone);
 
-    // Find an existing role with a name matching this channel+milestone pattern
-    // We look for any member in the group who has such a role
+    // Find the role: first check members in group, then scan all guild roles for legacy format
     let existingRole = null;
     for (const userId of userIds) {
       const member = guild.members.cache.get(userId);
@@ -206,9 +205,22 @@ async function recalcRanks(client, guildId, channelId) {
       }
       if (existingRole) break;
     }
+    // Fallback: scan all guild roles for legacy format
+    if (!existingRole) {
+      const boldNum = toBoldDigits(channelNumber);
+      const legacyPattern = new RegExp(`^\\[🏆\\].*\\[BAR\\s+${channelNumber}\\].*${milestone}\\s*часов`);
+      const newPrefix = `[🏆] 🥇WR [${BOLD_BAR} ${boldNum}]`;
+      for (const role of guild.roles.cache.values()) {
+        if ((role.name.startsWith(newPrefix) || legacyPattern.test(role.name))
+          && role.name.includes(`${milestone} часов`)) {
+          existingRole = role;
+          break;
+        }
+      }
+    }
 
     if (!existingRole) continue;
-    if (existingRole.name === newName) continue;
+    if (existingRole.name === newName && existingRole.color === color) continue;
 
     try {
       await existingRole.edit({ name: newName, color });
@@ -221,12 +233,17 @@ async function recalcRanks(client, guildId, channelId) {
 
 /**
  * Check if a role name belongs to voice-time tracking for a given channel+milestone.
- * Pattern: starts with "[🏆] 🥇WR [𝗕𝗔𝗥 {boldChannelNum}]" and contains "{milestone} часов"
+ * Matches both the new format (bold unicode) and the legacy plain-text format.
  */
 function isVoiceTimeRole(roleName, channelNumber, milestone) {
   const boldNum = toBoldDigits(channelNumber);
-  return roleName.startsWith(`[🏆] 🥇WR [${BOLD_BAR} ${boldNum}]`)
-    && roleName.includes(`${milestone} часов`);
+  // New format: [🏆] 🥇WR [𝗕𝗔𝗥 351] 800 часов ...
+  if (roleName.startsWith(`[🏆] 🥇WR [${BOLD_BAR} ${boldNum}]`)
+    && roleName.includes(`${milestone} часов`)) return true;
+  // Legacy format: [🏆] 🥉 WR [BAR 351] 800 часов ...
+  if (roleName.match(/^\[🏆\].*\[BAR\s+/) && roleName.includes(`${channelNumber}`)
+    && roleName.includes(`${milestone} часов`)) return true;
+  return false;
 }
 
 /**
@@ -247,9 +264,11 @@ function findExistingMilestoneRole(member, channelNumber, milestone) {
  */
 function findOldMilestoneRole(member, channelNumber) {
   const boldNum = toBoldDigits(channelNumber);
-  const prefix = `[🏆] 🥇WR [${BOLD_BAR} ${boldNum}]`;
+  const newPrefix = `[🏆] 🥇WR [${BOLD_BAR} ${boldNum}]`;
+  // Legacy prefix pattern
+  const legacyPattern = new RegExp(`^\\[🏆\\].*\\[BAR\\s+${channelNumber}\\]`);
   for (const role of member.roles.cache.values()) {
-    if (role.name.startsWith(prefix)) {
+    if (role.name.startsWith(newPrefix) || legacyPattern.test(role.name)) {
       return role;
     }
   }
@@ -541,6 +560,7 @@ module.exports = {
   getChannelTop,
   getGuildVoiceData,
   initVoiceTime,
+  isVoiceTimeRole,
   loadVoiceTime,
   recalcRanks,
   saveVoiceTime,

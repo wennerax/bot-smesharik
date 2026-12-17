@@ -30,6 +30,7 @@ const {
 const {
   getGuildVoiceData,
   recalcRanks,
+  checkActiveMilestones,
 } = require('./voice-time');
 const { addRows, addSeparator, addText, createPanel } = require('./ui');
 
@@ -543,10 +544,13 @@ async function handleSettingsInteraction(interaction, context) {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const vtData = getGuildVoiceData(interaction.guildId);
       const trackedIds = vtData.trackedChannelIds ?? [];
+      // First award any pending milestones for active sessions
+      await checkActiveMilestones(interaction.client);
+      // Then recalculate and rename ranks
       for (const channelId of trackedIds) {
         await recalcRanks(interaction.client, interaction.guildId, channelId);
       }
-      return interaction.editReply(`Ранги пересчитаны для ${trackedIds.length} канал(ов).`);
+      return interaction.editReply(`Роли выданы и ранги пересчитаны для ${trackedIds.length} канал(ов).`);
     }
   }
 
