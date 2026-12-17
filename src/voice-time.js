@@ -71,6 +71,7 @@ function getMilestoneColor(milestone) {
 // In-memory data: { [guildId]: { enabled, trackedChannelIds, notificationChannelId, members } }
 let voiceData = {};
 let dataWrite = Promise.resolve();
+let voiceTimeInitialized = false;
 
 async function loadVoiceTime() {
   try {
@@ -118,15 +119,20 @@ function sleep(ms) {
 
 /**
  * Rank all members in a channel by totalMs descending.
+ * Active sessions (joinedAt != null) have their current duration added.
  * Returns a Map: userId → rank (1 = most time)
  */
 function computeRanks(guildData, channelId) {
   const members = guildData.members ?? {};
+  const now = Date.now();
   const entries = [];
   for (const [userId, channels] of Object.entries(members)) {
     const ch = channels[channelId];
-    if (!ch || ch.totalMs <= 0) continue;
-    entries.push({ userId, totalMs: ch.totalMs });
+    if (!ch) continue;
+    let totalMs = ch.totalMs;
+    if (ch.joinedAt) totalMs += now - ch.joinedAt;
+    if (totalMs <= 0) continue;
+    entries.push({ userId, totalMs });
   }
   entries.sort((a, b) => b.totalMs - a.totalMs);
   const ranks = new Map();
@@ -281,6 +287,17 @@ async function checkMilestone(client, guildId, userId, channelId) {
   const roleName = buildRoleName(channelNumber, milestone, rank, achievedAt);
   const color = getMilestoneColor(milestone);
 
+  // Remove old milestone role if any (before creating new one to avoid orphaned roles)
+  const oldRole = findOldMilestoneRole(member, channelNumber);
+  if (oldRole) {
+    try {
+      await member.roles.remove(oldRole, 'Upgrading voice time milestone role');
+      await oldRole.delete('Voice time milestone upgraded');
+    } catch (error) {
+      console.warn(`[voice-time] Could not remove old role ${oldRole.id}:`, error.message);
+    }
+  }
+
   // Create new role
   let newRole;
   try {
@@ -288,17 +305,6 @@ async function checkMilestone(client, guildId, userId, channelId) {
   } catch (error) {
     console.warn(`[voice-time] Could not create role "${roleName}":`, error.message);
     return;
-  }
-
-  // Remove old milestone role if any
-  const oldRole = findOldMilestoneRole(member, channelNumber);
-  if (oldRole && oldRole.id !== newRole.id) {
-    try {
-      await member.roles.remove(oldRole, 'Upgrading voice time milestone role');
-      await oldRole.delete('Voice time milestone upgraded');
-    } catch (error) {
-      console.warn(`[voice-time] Could not remove old role ${oldRole.id}:`, error.message);
-    }
   }
 
   // Assign new role
@@ -325,7 +331,7 @@ async function checkMilestone(client, guildId, userId, channelId) {
           .setColor(color)
           .setTitle(`🏆 Новый рекорд в Баре ${channelNumber}!`)
           .setDescription(
-            `<@${userId}> достиг **${milestone} часов** в <#${channelId}>!\n\n🎉 Поздравляем <@${userId}>! Выдана роль ${newRole}`,
+            `<@${userId}> набрал(а) **${milestone} часов** в <#${channelId}>!\n\n🎉 Поздравляем <@${userId}>! Выдана роль ${newRole}`,
           )
           .setFooter({ text: formatDateTime(achievedAt) });
         await notifChannel.send({ embeds: [embed] });
@@ -380,11 +386,9 @@ async function handleVoiceStateUpdate(client, oldState, newState) {
       // No save needed here — will save on leave
     }
   } else if (isTracked && wasTracked && oldChannelId !== newChannelId) {
-    // Moved from one tracked channel to another
+    // Moved from one tracked channel to another — always set a fresh joinedAt
     const data = getMemberChannelData(guildData, userId, newChannelId);
-    if (!data.joinedAt) {
-      data.joinedAt = Date.now();
-    }
+    data.joinedAt = Date.now();
   }
 }
 
@@ -421,12 +425,15 @@ async function initVoiceTime(client) {
     await restoreActiveSessions(client, guild.id);
   }
 
-  // Set up voiceStateUpdate handler
-  client.on('voiceStateUpdate', (oldState, newState) => {
-    void handleVoiceStateUpdate(client, oldState, newState).catch((error) => {
-      console.error('[voice-time] voiceStateUpdate error:', error);
+  // Guard against double-registration if initVoiceTime is called more than once
+  if (!voiceTimeInitialized) {
+    voiceTimeInitialized = true;
+    client.on('voiceStateUpdate', (oldState, newState) => {
+      void handleVoiceStateUpdate(client, oldState, newState).catch((error) => {
+        console.error('[voice-time] voiceStateUpdate error:', error);
+      });
     });
-  });
+  }
 }
 
 /**
