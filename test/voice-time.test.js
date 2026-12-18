@@ -71,17 +71,15 @@ describe('voice-time: buildRoleName', () => {
 });
 
 describe('voice-time: getMilestoneColor', () => {
-  it('50ч → бронза', () => assert.equal(getMilestoneColor(50), 0xCD7F32));
-  it('100ч → серебро', () => assert.equal(getMilestoneColor(100), 0xA0A0A0));
-  it('150ч → золото', () => assert.equal(getMilestoneColor(150), 0xFFD700));
-  it('200ч → бирюза', () => assert.equal(getMilestoneColor(200), 0x00CED1));
-  it('250ч → фиолет', () => assert.equal(getMilestoneColor(250), 0x9B59B6));
-  it('300ч → красный', () => assert.equal(getMilestoneColor(300), 0xE74C3C));
-  it('350ч → розовый', () => assert.equal(getMilestoneColor(350), 0xFF69B4));
-  it('400ч+ → белый/платина', () => {
-    assert.equal(getMilestoneColor(400), 0xFFFFFF);
-    assert.equal(getMilestoneColor(999), 0xFFFFFF);
-  });
+  it('50ч → серебро', () => assert.equal(getMilestoneColor(50), 0xC0C0C0));
+  it('100ч → золото', () => assert.equal(getMilestoneColor(100), 0xFFD700));
+  it('150ч → градиент золото→бриллиант', () => assert.equal(getMilestoneColor(150), 0xF2DE71));
+  it('200ч → бриллиант', () => assert.equal(getMilestoneColor(200), 0xE5E4E2));
+  it('250ч → градиент бриллиант→рубин', () => assert.equal(getMilestoneColor(250), 0xE37BA1));
+  it('300ч → рубин', () => assert.equal(getMilestoneColor(300), 0xE0115F));
+  it('350ч → градиент рубин→изумруд', () => assert.equal(getMilestoneColor(350), 0x986D6C));
+  it('400ч → изумруд', () => assert.equal(getMilestoneColor(400), 0x50C878));
+  it('999ч → фиолет (плафон)', () => assert.equal(getMilestoneColor(999), 0x8A2BE2));
 });
 
 describe('voice-time: isVoiceTimeRole', () => {

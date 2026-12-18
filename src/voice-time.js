@@ -42,14 +42,46 @@ function buildRoleName(channelNumber, milestone, rank, achievedAt) {
   return `[🏆] 🥇WR [${BOLD_BAR} ${boldNum}] ${milestone} часов / ${formatDate(achievedAt)} | #${rank}`;
 }
 
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function lerpColor(c1, c2, t) {
+  const r = Math.round(lerp(c1[0], c2[0], t));
+  const g = Math.round(lerp(c1[1], c2[1], t));
+  const b = Math.round(lerp(c1[2], c2[2], t));
+  return (r << 16) | (g << 8) | b;
+}
+
 function getMilestoneColor(milestone) {
-  if (milestone <= 50) return 0xCD7F32;
-  if (milestone <= 100) return 0xA0A0A0;
-  if (milestone <= 150) return 0xFFD700;
-  if (milestone <= 200) return 0x00CED1;
-  if (milestone <= 250) return 0x9B59B6;
-  if (milestone <= 300) return 0xE74C3C;
-  if (milestone <= 350) return 0xFF69B4;
+  const anchors = [
+    { h: 0,   color: [205, 127, 50] },   // bronze
+    { h: 50,  color: [192, 192, 192] },  // silver
+    { h: 100, color: [255, 215, 0] },    // gold
+    { h: 200, color: [229, 228, 226] },  // diamond
+    { h: 300, color: [224, 17, 95] },    // ruby
+    { h: 400, color: [80, 200, 120] },   // emerald
+    { h: 500, color: [138, 43, 226] },   // purple
+  ];
+
+  if (milestone <= 0) return lerpColor(anchors[0].color, anchors[0].color, 0);
+  if (milestone >= anchors[anchors.length - 1].h) {
+    return lerpColor(
+      anchors[anchors.length - 1].color,
+      anchors[anchors.length - 1].color,
+      0,
+    );
+  }
+
+  for (let i = 0; i < anchors.length - 1; i++) {
+    const a = anchors[i];
+    const b = anchors[i + 1];
+    if (milestone >= a.h && milestone <= b.h) {
+      const t = (milestone - a.h) / (b.h - a.h);
+      return lerpColor(a.color, b.color, t);
+    }
+  }
+
   return 0xFFFFFF;
 }
 
